@@ -233,22 +233,26 @@ async function pageUrl(fileId, page) {
   const url = URL.createObjectURL(await res.blob()); pageCache.set(key, url); return url;
 }
 async function pageWords(b, page) { return (await api('GET', '/v1/files/' + b.fileId + (b.state === 'ready' ? '/pages/' + page + '/text' : '/text'))).text; }
+// Drawing is asynchronous (the page or its text is fetched first), so each screen keeps a ticket:
+// only the most recent request for a screen is allowed to put anything on it.
+const tickets = new WeakMap();
+const claim = screen => { const t = (tickets.get(screen) || 0) + 1; tickets.set(screen, t); return () => tickets.get(screen) === t; };
 function gone(screen) { const d = document.createElement('div'); d.className = 'gone'; d.textContent = 'This file is no longer available.'; screen.replaceChildren(d); }
 async function drawPage(screen, b, page, width) {
-  const mine = room, img = document.createElement('img');
+  const mine = room, current = claim(screen), img = document.createElement('img');
   img.alt = b.name + ', page ' + page + ' of ' + b.pages; if (width) img.style.width = width + '%';
-  try { img.src = await pageUrl(b.fileId, page); } catch { if (room === mine) gone(screen); return; }
-  if (room === mine) screen.replaceChildren(img);
+  try { img.src = await pageUrl(b.fileId, page); } catch { if (room === mine && current()) gone(screen); return; }
+  if (room === mine && current()) screen.replaceChildren(img);
 }
 async function drawText(screen, b, page, size) {
-  const mine = room, d = document.createElement('div'); d.className = 'pagetext'; d.style.fontSize = size + 'px';
-  try { d.textContent = (await pageWords(b, page)) || 'No words could be read from this page. Use Page view to see it.'; } catch { if (room === mine) gone(screen); return; }
-  if (room === mine) screen.replaceChildren(d);
+  const mine = room, current = claim(screen), d = document.createElement('div'); d.className = 'pagetext'; d.style.fontSize = size + 'px';
+  try { d.textContent = (await pageWords(b, page)) || 'No words could be read from this page. Use Page view to see it.'; } catch { if (room === mine && current()) gone(screen); return; }
+  if (room === mine && current()) screen.replaceChildren(d);
 }
 function drawBoard() {
   const b = room.board;
   $('smartName').textContent = b ? b.name + (b.state === 'ready' ? ' — page ' + b.page + ' of ' + b.pages : ' — shown as text') : 'Nothing is on the board.';
-  if (!b) $('smartScreen').replaceChildren(); else if (b.state === 'ready') drawPage($('smartScreen'), b, b.page); else drawText($('smartScreen'), b, 1, 20);
+  if (!b) { claim($('smartScreen')); $('smartScreen').replaceChildren(); } else if (b.state === 'ready') drawPage($('smartScreen'), b, b.page); else drawText($('smartScreen'), b, 1, 20);
   $('boardPrev').disabled = !b || b.state !== 'ready' || b.page <= 1; $('boardNext').disabled = !b || b.state !== 'ready' || b.page >= b.pages; $('boardClear').disabled = !b;
 }
 function drawMonitor() {
@@ -257,7 +261,7 @@ function drawMonitor() {
   $('monFollow').setAttribute('aria-pressed', String(m.follow)); $('monPage').setAttribute('aria-pressed', String(!text)); $('monText').setAttribute('aria-pressed', String(!!text));
   $('monContrast').setAttribute('aria-pressed', String(m.contrast)); $('monScreen').classList.toggle('contrast', m.contrast);
   for (const id of ['monPrev', 'monNext', 'monPage', 'monText', 'monSmaller', 'monBigger', 'monContrast', 'monSpeak', 'monFollow']) $(id).disabled = !b;
-  if (!b) { $('monWhere').textContent = ''; $('monScreen').replaceChildren(); return; }
+  if (!b) { $('monWhere').textContent = ''; claim($('monScreen')); $('monScreen').replaceChildren(); return; }
   $('monPage').disabled = b.state !== 'ready'; $('monPrev').disabled = b.state !== 'ready' || m.page <= 1; $('monNext').disabled = b.state !== 'ready' || m.page >= b.pages;
   $('monWhere').textContent = b.state === 'ready' ? 'Page ' + m.page + ' of ' + b.pages + (m.page === b.page ? '' : ' (the board is on page ' + b.page + ')') : 'Whole file as text';
   if (text) drawText($('monScreen'), b, m.page, m.size); else drawPage($('monScreen'), b, m.page, m.zoom);

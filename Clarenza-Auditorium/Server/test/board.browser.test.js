@@ -47,9 +47,9 @@ test('real browser: smart board and the student monitor', { skip: !process.env.C
 
   // Following: the host turns the page and the student's monitor turns with it.
   await host.click('#boardNext'); await learner.wait("document.getElementById('monWhere').textContent === 'Page 2 of 2'");
+  for (const p of [host, learner]) { await p.wait(loaded('smartScreen')); await p.wait(loaded('monScreen')); } // let the layout settle before clicking
   // The student goes back a page on their own: following stops, and the board stays where the host left it.
-  await learner.click('#monPrev');
-  assert.equal(await pressed(learner, 'monFollow'), 'false');
+  await learner.click('#monPrev'); await learner.wait("document.getElementById('monFollow').getAttribute('aria-pressed') === 'false'");
   assert.equal(await text(learner, 'monWhere'), 'Page 1 of 2 (the board is on page 2)');
   assert.match(await text(learner, 'smartName'), /page 2 of 2/);
   await host.wait("document.getElementById('smartName').textContent.includes('page 2 of 2')"); // the class board did not move

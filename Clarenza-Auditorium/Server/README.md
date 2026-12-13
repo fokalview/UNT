@@ -68,7 +68,9 @@ To include the real-browser regression, set `CLARENZA_BROWSER` to an installed C
 executable, then run the same command. It launches a separate headless browser profile and drives
 two tabs through DOM controls, actual HTTP requests and SSE. No npm dependencies are needed.
 Without that variable the browser test explicitly reports **skipped**; the API tests still run.
-The browser tests start several Chrome windows (and LibreOffice, for the smart board), so they are slow on a small machine.
+The browser tests start several Chrome windows (and LibreOffice, for the smart board). Run them one file at a time with
+`node --test --test-concurrency=1 Server/test/*.test.js`: that passed four runs in a row on a two-core machine, while
+running all files in parallel there made a browser test time out in roughly one run in three.
 Optional `CLARENZA_TEST_ARTIFACTS` names an existing directory for test profiles and screenshots.
 
 Example (PowerShell):
