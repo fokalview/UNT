@@ -29,9 +29,27 @@ Then open one of the two views:
   Its layout follows the FoKalView / SagittaIQ admin workspace.
 - **Lobby**, http://127.0.0.1:8787/lobby — the class schedule board (Open / Soon / Sign-ups), seat sign-ups, a form for
   teachers to schedule and open classes, and a guide desk with fixed help text (labelled automated, not a person).
+- **Smart board and monitor** (inside a live class or a recording on the student page): the host picks a file from the
+  library, puts it on the board and turns its pages for everyone. Each person also has **My monitor**: their own copy
+  of the same file with their own page, zoom, a text view with adjustable size and high contrast, and read-aloud.
+  "Follow the board" keeps the monitor in step with the host; turning a page yourself switches it off.
 - **Student view**, http://127.0.0.1:8787/student — join with an invite, follow a live class, replay a
   recording at your own speed, study a published lesson at your own pace, take the practice quiz, ask
   private or shared questions. Progress is saved to the account.
+
+### Page images (optional programs)
+
+The smart board shows uploaded files as page images. That needs programs on the server machine:
+
+| Program | Used for | Without it |
+| --- | --- | --- |
+| LibreOffice (`soffice`) | Word, PowerPoint, Excel, CSV and text files to PDF | Only PDFs get page images |
+| Poppler (`pdftoppm`) | PDF to one image per page | No page images; the board shows a file's text |
+| `cwebp` or ImageMagick | PNG to WebP | Pages are stored as PNG |
+
+They are found on `PATH`, or set `CLARENZA_SOFFICE`, `CLARENZA_PDFTOPPM`, `CLARENZA_CWEBP`, `CLARENZA_CONVERT`. The start-up
+line says what was found. LibreOffice opens files that teachers upload, so run the server as an unprivileged user,
+ideally in a container. Pages are drawn at 144 dpi, at most 200 per file, one file at a time.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -50,6 +68,9 @@ To include the real-browser regression, set `CLARENZA_BROWSER` to an installed C
 executable, then run the same command. It launches a separate headless browser profile and drives
 two tabs through DOM controls, actual HTTP requests and SSE. No npm dependencies are needed.
 Without that variable the browser test explicitly reports **skipped**; the API tests still run.
+The browser tests start several Chrome windows (and LibreOffice, for the smart board). On a small machine run them one
+file at a time with `node --test --test-concurrency=1 Server/test/*.test.js`; run in parallel on two cores, one full
+run in seven had two browser tests time out, which did not repeat.
 Optional `CLARENZA_TEST_ARTIFACTS` names an existing directory for test profiles and screenshots.
 
 Example (PowerShell):
@@ -100,6 +121,10 @@ No video is stored.
   no text; the file is still stored and viewable, is marked unreadable, and cannot start a lesson.
 - Not supported: the older binary Office formats (.doc, .xls, .ppt) and Apple Pages, Numbers and Keynote files.
   Uploading one returns a message saying what to export instead.
+- A student can read a file's pages and text only if a teacher put that file on the board of a class the student can
+  enter (an organization class, or an invite-only class they joined). The rest of the library, downloads of the
+  original and the dashboard viewer stay staff-only. Board changes are part of the recording, so the same files stay
+  readable to people who can watch it. Deleting a file removes its pages and clears it from any board.
 - Only the host controls a session. An ended session cannot be changed.
 - A question is private unless its author sets `shared: true`. Private questions are never
   broadcast, never in a recording and never in insights.
@@ -134,6 +159,8 @@ All bodies are JSON. All routes except register, login, `/health` and the two pa
 | `POST /v1/invites/:id/revoke` | Creator or owner, before the invite is used |
 | `GET /v1/orgs/:org/analytics?tz=` | Teacher or owner: totals, 14 days of activity (`tz` = viewer's UTC offset in minutes), one row per published lesson |
 | `GET /v1/orgs/:org/files`, `POST` same | Teacher or owner. Upload `{name, data}` with `data` base64, up to 15 MB; 500 MB per organization |
+| `POST /v1/sessions/:id/control` with `{action: "board", fileId, page}` | Host: put a file on the board, turn its page, or clear it with `fileId: null`. Sends a `board` event |
+| `GET /v1/files/:id/pages`, `GET /v1/files/:id/pages/:n`, `GET /v1/files/:id/pages/:n/text`, `GET /v1/files/:id/text` | Page list, one page image (WebP or PNG), that page's text, the whole text. Staff, and anyone in a class where the file was put on the board |
 | `GET /v1/files/:id/view` | What the viewer draws: Word blocks, slides with speaker notes, sheets (first 500 rows, 50 columns), or page count for a PDF |
 | `GET /v1/files/:id`, `GET /v1/files/:id/download`, `POST /v1/files/:id/delete` | Metadata with a text preview; the original bytes; delete by uploader or owner |
 | `POST /v1/files/:id/lesson` | `{topic?, level, minutes, language?}` queues a lesson job from the file's text; poll `GET /v1/jobs/:id` |
@@ -190,6 +217,13 @@ files built in the test, and viewer steps in the browser test (text, PDF in a fr
 policy violations). Checked by hand against files made by other software: ReportLab, LibreOffice and Chrome PDFs
 (text matched `pdftotext`), python-docx, python-pptx and LibreOffice-saved workbooks. Not verified: files saved by
 Microsoft Office itself, right-to-left or East Asian text, very large PDFs, and PDF viewing in Safari or Firefox.
+
+Smart board, tested on 2026-12-13: 3 API tests in `Server/test/board.test.js` (host-only control, page validation,
+access limited to classes where the file was shown, snapshot for late joiners, events, recording, deletion, failed and
+pending conversion, and a real LibreOffice + Poppler + WebP conversion when those programs are installed) and 1
+real-browser test with a host and a student (`Server/test/board.browser.test.js`). Not verified: read-aloud (it uses
+the browser's own speech and was not listened to), a screen reader, a phone, a class of more than two people, large
+decks, and Microsoft Office's own files through LibreOffice. Nothing here runs in a headset yet.
 
 Not verified in that original API-only run (see the Stage 1 report for subsequent browser checks):
 

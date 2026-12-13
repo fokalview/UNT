@@ -69,6 +69,12 @@ CREATE TABLE IF NOT EXISTS files (
   name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, text TEXT NOT NULL,
   created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS files_org ON files(org_id, created_at);
+CREATE TABLE IF NOT EXISTS file_pages (
+  file_id TEXT NOT NULL REFERENCES files(id), page INTEGER NOT NULL, mime TEXT NOT NULL,
+  width INTEGER NOT NULL, height INTEGER NOT NULL, data BLOB NOT NULL, text TEXT NOT NULL,
+  PRIMARY KEY (file_id, page));
+CREATE TABLE IF NOT EXISTS session_files (
+  session_id TEXT NOT NULL REFERENCES sessions(id), file_id TEXT NOT NULL, PRIMARY KEY (session_id, file_id));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
   kind TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued','running','ready','failed')),
@@ -80,8 +86,10 @@ function open(file) {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA); // idempotent: every statement is IF NOT EXISTS
   // Columns added after the first release. Existing databases gain them in place; no data is rewritten.
-  const have = new Set(db.prepare('PRAGMA table_info(invites)').all().map(c => c.name));
-  for (const [name, type] of [['id', 'TEXT'], ['label', 'TEXT'], ['created_at', 'INTEGER'], ['revoked', 'INTEGER NOT NULL DEFAULT 0']]) if (!have.has(name)) db.exec('ALTER TABLE invites ADD COLUMN ' + name + ' ' + type);
+  const addColumns = (table, columns) => { const have = new Set(db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name)); for (const [name, type] of columns) if (!have.has(name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + type); };
+  addColumns('invites', [['id', 'TEXT'], ['label', 'TEXT'], ['created_at', 'INTEGER'], ['revoked', 'INTEGER NOT NULL DEFAULT 0']]);
+  addColumns('files', [['page_state', "TEXT NOT NULL DEFAULT 'none'"], ['page_count', 'INTEGER NOT NULL DEFAULT 0'], ['page_error', 'TEXT']]);
+  addColumns('sessions', [['board_file', 'TEXT'], ['board_page', 'INTEGER NOT NULL DEFAULT 1']]);
   db.exec('UPDATE invites SET id = lower(hex(randomblob(16))) WHERE id IS NULL');
   return db;
 }

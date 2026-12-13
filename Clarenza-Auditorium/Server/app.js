@@ -23,6 +23,7 @@ function createApp(options = {}) {
   const generator = options.generator || offlineGenerator;
   const heartbeatMs = options.heartbeatMs || 20000;
   const dailyJobLimit = options.dailyJobLimit || 20;
+  const renderer = options.renderer || null; // page images for the smart board; null = text only
   const now = options.now || Date.now;
   const listeners = new Map();   // session id -> Set of open SSE responses
   const limits = new Map();      // rate-limit buckets (in memory; resets on restart)
@@ -244,7 +245,7 @@ function createApp(options = {}) {
     return { s, isHost, joined };
   }
   function sessionOut(s) {
-    return { id: s.id, orgId: s.org_id, lessonId: s.lesson_id, hostId: s.host_id, title: s.title, state: s.state, visibility: s.visibility, section: s.section, playing: !!s.playing, startedAt: s.started_at, endedAt: s.ended_at || 0 };
+    return { id: s.id, orgId: s.org_id, lessonId: s.lesson_id, hostId: s.host_id, title: s.title, state: s.state, visibility: s.visibility, section: s.section, playing: !!s.playing, startedAt: s.started_at, endedAt: s.ended_at || 0, board: boardOut(s) };
   }
   // Append one event. Callers hold a transaction, so seq is gap-free and ordered per session.
   function appendEvent(s, actorId, type, payload) {
@@ -399,7 +400,8 @@ function createApp(options = {}) {
       else if (body.action === 'pause') { if (s.playing) { run('UPDATE sessions SET playing = 0 WHERE id = ?', s.id); event = appendEvent(s, user.id, 'pause', { section: s.section }); } }
       else if (body.action === 'goto') { const section = int(body.section, 0, sections - 1, 'section'); if (section !== s.section) { run('UPDATE sessions SET section = ? WHERE id = ?', section, s.id); event = appendEvent(s, user.id, 'goto', { section }); } }
       else if (body.action === 'end') { run('UPDATE sessions SET state = ?, playing = 0, ended_at = ? WHERE id = ?', 'ended', now(), s.id); event = appendEvent(s, user.id, 'ended', {}); end = true; }
-      else fail(400, 'Action must be play, pause, goto or end.');
+      else if (body.action === 'board') event = setBoard(user, s, body);
+      else fail(400, 'Action must be play, pause, goto, board or end.');
     });
     if (event) publish(s.id, [event], end);
     return sessionOut(one('SELECT * FROM sessions WHERE id = ?', s.id));
@@ -474,14 +476,14 @@ function createApp(options = {}) {
   const FILE_BYTES = 15 * 1024 * 1024, ORG_FILE_BYTES = 500 * 1024 * 1024, FILE_TEXT = 400000;
   function staffOf(user, orgId) { const role = roleIn(user, orgId); if (!canTeach(role)) fail(403, 'Teaching files are for teachers.'); return role; }
   function fileFor(user, fileId) {
-    const f = one('SELECT id, org_id, owner_id, name, kind, size, text, created_at FROM files WHERE id = ?', String(fileId));
+    const f = one('SELECT id, org_id, owner_id, name, kind, size, text, created_at, page_state, page_count, page_error FROM files WHERE id = ?', String(fileId));
     if (!f || !one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', f.org_id, user.id)) fail(404, 'Not found.');
     staffOf(user, f.org_id);
     return f;
   }
   function fileOut(f, full) {
     const { passages, truncated } = toPassages(f.text);
-    const meta = { id: f.id, orgId: f.org_id, ownerId: f.owner_id, uploadedBy: one('SELECT username FROM users WHERE id = ?', f.owner_id).username, name: f.name, kind: f.kind, size: f.size, createdAt: f.created_at, characters: f.text.length, passages: passages.length, truncated, readable: f.text.trim().length > 0 };
+    const meta = { id: f.id, orgId: f.org_id, ownerId: f.owner_id, uploadedBy: one('SELECT username FROM users WHERE id = ?', f.owner_id).username, name: f.name, kind: f.kind, size: f.size, createdAt: f.created_at, characters: f.text.length, passages: passages.length, truncated, readable: f.text.trim().length > 0, pageState: f.page_state, pages: f.page_count, pageError: f.page_error || '' };
     return full ? { ...meta, preview: f.text.slice(0, 2000) } : meta;
   }
   function uploadFile(user, orgId, body) {
@@ -501,12 +503,13 @@ function createApp(options = {}) {
     // A PDF with no readable words (a scan, or a protected file) is still kept: it can be viewed, just not turned into a lesson.
     if (!read.text.trim() && read.kind !== 'pdf') fail(400, 'No readable text was found in this file.');
     const id = newId();
-    run('INSERT INTO files (id, org_id, owner_id, name, kind, size, data, text, created_at) VALUES (?,?,?,?,?,?,?,?,?)', id, orgId, user.id, name, read.kind, data.length, data, read.text.slice(0, FILE_TEXT), now());
+    run('INSERT INTO files (id, org_id, owner_id, name, kind, size, data, text, created_at, page_state) VALUES (?,?,?,?,?,?,?,?,?,?)', id, orgId, user.id, name, read.kind, data.length, data, read.text.slice(0, FILE_TEXT), now(), renderer ? 'pending' : 'none');
+    if (renderer) setImmediate(() => renderPages(id));
     return fileOut(fileFor(user, id), true);
   }
   function listFiles(user, orgId) {
     staffOf(user, orgId);
-    return { items: all('SELECT id, org_id, owner_id, name, kind, size, text, created_at FROM files WHERE org_id = ? ORDER BY created_at DESC LIMIT 500', orgId).map(f => fileOut(f)), usedBytes: one('SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE org_id = ?', orgId).n, limitBytes: ORG_FILE_BYTES };
+    return { items: all('SELECT id, org_id, owner_id, name, kind, size, text, created_at, page_state, page_count, page_error FROM files WHERE org_id = ? ORDER BY created_at DESC LIMIT 500', orgId).map(f => fileOut(f)), usedBytes: one('SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE org_id = ?', orgId).n, limitBytes: ORG_FILE_BYTES };
   }
   function downloadFile(user, fileId, res) {
     const f = fileFor(user, fileId), data = one('SELECT data FROM files WHERE id = ?', f.id).data;
@@ -523,9 +526,76 @@ function createApp(options = {}) {
   function deleteFile(user, fileId) {
     const f = fileFor(user, fileId);
     if (f.owner_id !== user.id && roleIn(user, f.org_id) !== 'owner') fail(403, 'Only the uploader or the owner can delete this file.');
-    run('DELETE FROM files WHERE id = ?', f.id);
+    tx(() => { run('DELETE FROM file_pages WHERE file_id = ?', f.id); run('DELETE FROM session_files WHERE file_id = ?', f.id); run('UPDATE sessions SET board_file = NULL, board_page = 1 WHERE board_file = ?', f.id); run('DELETE FROM files WHERE id = ?', f.id); });
     return { ok: true };
   }
+  // ---------- pages: the smart board and the student monitor ----------
+  // Every upload is drawn as one image per page (WebP where the server can make it) with that page's text
+  // beside it. The image is what the board shows; the text is what lets a student enlarge it without
+  // limit, switch to high contrast or have it read aloud.
+  async function renderPages(fileId) {
+    if (closed) return;
+    const f = one('SELECT kind, data FROM files WHERE id = ?', fileId); if (!f) return;
+    try {
+      const { pages } = await renderer.render(f.kind, Buffer.from(f.data));
+      if (closed || !one('SELECT 1 AS x FROM files WHERE id = ?', fileId)) return;
+      tx(() => {
+        run('DELETE FROM file_pages WHERE file_id = ?', fileId);
+        pages.forEach((p, i) => run('INSERT INTO file_pages (file_id, page, mime, width, height, data, text) VALUES (?,?,?,?,?,?,?)', fileId, i + 1, p.mime, p.width, p.height, p.data, p.text || ''));
+        run("UPDATE files SET page_state = 'ready', page_count = ?, page_error = NULL WHERE id = ?", pages.length, fileId);
+      });
+    } catch (e) {
+      if (!closed) run("UPDATE files SET page_state = 'failed', page_error = ? WHERE id = ?", String(e.message).slice(0, 300), fileId);
+    }
+  }
+  // A file whose pages were still being drawn when the server stopped is drawn again.
+  if (renderer) for (const f of all("SELECT id FROM files WHERE page_state = 'pending'")) setImmediate(() => renderPages(f.id));
+  // Who may look at a file's pages: the organization's staff, and anyone in a class where a teacher put
+  // that file on the board. Nothing else in the library is visible to students.
+  function pagesFor(user, fileId) {
+    const f = one('SELECT id, org_id, owner_id, name, kind, size, text, created_at, page_state, page_count, page_error FROM files WHERE id = ?', String(fileId));
+    const role = f && (one('SELECT role FROM memberships WHERE org_id = ? AND user_id = ?', f.org_id, user.id) || {}).role;
+    if (!role) fail(404, 'Not found.');
+    if (canTeach(role)) return f;
+    const shown = one("SELECT 1 AS x FROM session_files sf JOIN sessions s ON s.id = sf.session_id WHERE sf.file_id = ? AND (s.visibility = 'org' OR s.host_id = ? OR EXISTS (SELECT 1 FROM session_members m WHERE m.session_id = s.id AND m.user_id = ?))", f.id, user.id, user.id);
+    if (!shown) fail(404, 'Not found.');
+    return f;
+  }
+  const pageInfo = f => ({ id: f.id, name: f.name, kind: f.kind, state: f.page_state, count: f.page_count, error: f.page_error || '',
+    pages: all('SELECT page, mime, width, height FROM file_pages WHERE file_id = ? ORDER BY page', f.id).map(p => ({ page: p.page, mime: p.mime, width: p.width, height: p.height })) });
+  function pageRow(user, fileId, n) {
+    const f = pagesFor(user, fileId), page = Number(n);
+    const row = Number.isInteger(page) ? one('SELECT mime, data, text FROM file_pages WHERE file_id = ? AND page = ?', f.id, page) : null;
+    if (!row) fail(404, 'Not found.');
+    return row;
+  }
+  function pageImage(user, fileId, n, res) {
+    const row = pageRow(user, fileId, n);
+    res.writeHead(200, { 'Content-Type': row.mime, 'Content-Length': row.data.length, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+    res.end(Buffer.from(row.data));
+  }
+  // The board of a live class: which file is up and which page. Only the host changes it.
+  function boardOut(s) {
+    if (!s.board_file) return null;
+    const f = one('SELECT id, name, kind, page_state, page_count FROM files WHERE id = ?', s.board_file);
+    return f ? { fileId: f.id, name: f.name, kind: f.kind, page: s.board_page, pages: f.page_count, state: f.page_state } : null;
+  }
+  function setBoard(user, s, body) {
+    if (body.fileId === null || body.fileId === undefined || body.fileId === '') {
+      if (!s.board_file) return null;
+      run('UPDATE sessions SET board_file = NULL, board_page = 1 WHERE id = ?', s.id);
+      return appendEvent(s, user.id, 'board', { fileId: '' });
+    }
+    const f = fileFor(user, body.fileId); // the host must be staff of the file's organization
+    if (f.org_id !== s.org_id) fail(404, 'Not found.');
+    if (f.page_state === 'pending') fail(409, 'This file is still being prepared. Try again in a moment.');
+    const page = f.page_state === 'ready' ? int(body.page === undefined ? 1 : body.page, 1, f.page_count, 'page') : 1;
+    if (s.board_file === f.id && s.board_page === page) return null;
+    run('UPDATE sessions SET board_file = ?, board_page = ? WHERE id = ?', f.id, page, s.id);
+    run('INSERT OR IGNORE INTO session_files (session_id, file_id) VALUES (?,?)', s.id, f.id);
+    return appendEvent(s, user.id, 'board', { fileId: f.id, name: f.name, kind: f.kind, page, pages: f.page_count, state: f.page_state });
+  }
+
   // Start a lesson draft from a file. The result is a job like any other: the teacher still reviews
   // every section before anything is published.
   function lessonFromFile(user, fileId, body) {
@@ -668,6 +738,10 @@ function createApp(options = {}) {
   route('GET', '/v1/orgs/:org/files', c => listFiles(c.user, c.p.org));
   route('POST', '/v1/orgs/:org/files', c => uploadFile(c.user, c.p.org, c.body), { maxBody: 21000000 });
   route('GET', '/v1/files/:id', c => fileOut(fileFor(c.user, c.p.id), true));
+  route('GET', '/v1/files/:id/pages', c => pageInfo(pagesFor(c.user, c.p.id)));
+  route('GET', '/v1/files/:id/pages/:n', c => pageImage(c.user, c.p.id, c.p.n, c.res), { raw: true });
+  route('GET', '/v1/files/:id/pages/:n/text', c => ({ text: pageRow(c.user, c.p.id, c.p.n).text }));
+  route('GET', '/v1/files/:id/text', c => ({ text: pagesFor(c.user, c.p.id).text }));
   route('GET', '/v1/files/:id/view', c => viewFile(c.user, c.p.id));
   route('GET', '/v1/files/:id/download', c => downloadFile(c.user, c.p.id, c.res), { raw: true });
   route('POST', '/v1/files/:id/delete', c => deleteFile(c.user, c.p.id));
@@ -702,7 +776,7 @@ function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ready: true, service: 'clarenza-hosted', version: 1 });
       if (req.method === 'GET' && pages[url.pathname]) {
         const page = fs.readFileSync(path.join(__dirname, 'public', pages[url.pathname]));
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:; img-src 'self' blob:", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
         return res.end(page);
       }
       for (const r of routes) {

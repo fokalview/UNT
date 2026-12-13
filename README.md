@@ -10,7 +10,7 @@ their work. VR is the intended experience. It does not run in a headset yet.
 | --- | --- | --- |
 | [`Clarenza-Auditorium/`](Clarenza-Auditorium/README.md) | The Unity project (2020.1.0f1): auditorium, professor, Crystal Codex book, lessons, quizzes, circuit lab | Windows desktop pilot |
 | [`Clarenza-Auditorium/Service/`](Clarenza-Auditorium/Service) | Local service the desktop app talks to: accounts, lesson generation, narration | Working, tested |
-| [`Clarenza-Auditorium/Server/`](Clarenza-Auditorium/Server/README.md) | Hosted multi-user backend: organizations, lessons, live classes, recordings, class schedule, and the web lobby, teacher and student pages | Working, tested; Unity is not connected to it yet |
+| [`Clarenza-Auditorium/Server/`](Clarenza-Auditorium/Server/README.md) | Hosted multi-user backend: organizations, lessons, live classes with a smart board and a personal monitor for each student, recordings, class schedule, teaching files, and the web dashboard, lobby, teacher and student pages | Working, tested; Unity is not connected to it yet |
 | [`Clarenza-Auditorium/PRODUCT-BRIEF.md`](Clarenza-Auditorium/PRODUCT-BRIEF.md) | Product decision, ordered work and acceptance gates | Current |
 | [`Clarenza-Auditorium/REALISM-BUILD-PLAN.md`](Clarenza-Auditorium/REALISM-BUILD-PLAN.md) | Staged plan for the room, voice, professor and students | Voice service done; Unity stages not started |
 | `Clarenza-Unity-Project.zip`, loose files in the root | Archive of the original 2025 Unity project and its asset-pack files | Legacy; see the note below |

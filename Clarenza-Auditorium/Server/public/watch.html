@@ -26,6 +26,15 @@
   ul { list-style:none; padding:0; margin:0; display:grid; gap:8px; }
   li { display:flex; justify-content:space-between; gap:12px; align-items:center; border:1px solid var(--line); padding:10px 12px; flex-wrap:wrap; }
   .log { max-height:180px; overflow:auto; font-size:.9rem; color:var(--muted); border:1px solid var(--line); padding:10px; }
+  .screen { background:#05080b; border:1px solid var(--line); overflow:auto; max-height:70vh; text-align:center; }
+  .screen img { display:block; margin:0 auto; max-width:none; background:#fff; }
+  .screen .pagetext { text-align:left; white-space:pre-wrap; padding:24px; line-height:1.6; color:var(--ink); }
+  .screen.contrast .pagetext { background:#000; color:#ffe600; }
+  .screen .gone { padding:28px; color:var(--muted); }
+  #smartScreen img { width:100%; }
+  .tools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+  .tools button[aria-pressed=true] { background:#1c5670; border-color:var(--accent); }
+  .tools .sep { width:1px; align-self:stretch; background:var(--line); margin:0 4px; }
   [hidden] { display:none !important; }
   @media (prefers-reduced-motion: no-preference) { .board { transition: opacity .2s; } }
 </style>
@@ -57,6 +66,27 @@
     <p id="roomState" class="muted" role="status" aria-live="polite"></p>
     <div class="board" aria-live="polite"><h3 id="boardTitle"></h3><div id="boardText"></div></div>
     <p id="narration" class="narration"></p>
+    <div id="smart" hidden>
+      <h2 style="margin-top:16px">Smart board</h2>
+      <p id="smartName" class="muted" role="status" aria-live="polite"></p>
+      <div class="screen" id="smartScreen"></div>
+      <div id="boardHost" class="tools" hidden>
+        <label for="boardFile" style="margin:0">File</label><select id="boardFile" style="width:auto;max-width:320px"></select>
+        <button id="boardShow">Put on the board</button><button id="boardPrev">‹ Page</button><button id="boardNext">Page ›</button><button id="boardClear">Clear the board</button>
+      </div>
+      <h2 style="margin-top:20px">My monitor</h2>
+      <p class="muted">Your own copy of what is on the board. Only you see what you do here.</p>
+      <div class="tools" role="group" aria-label="My monitor controls">
+        <button id="monFollow" aria-pressed="true">Follow the board</button>
+        <button id="monPrev">‹ Page</button><button id="monNext">Page ›</button><span id="monWhere" class="muted" role="status" aria-live="polite"></span>
+        <span class="sep"></span>
+        <button id="monPage" aria-pressed="true">Page view</button><button id="monText" aria-pressed="false">Text view</button>
+        <span class="sep"></span>
+        <button id="monSmaller" aria-label="Smaller">A−</button><button id="monBigger" aria-label="Bigger">A+</button>
+        <button id="monContrast" aria-pressed="false">High contrast</button><button id="monSpeak">Read aloud</button>
+      </div>
+      <div class="screen" id="monScreen" tabindex="0" aria-label="My monitor"></div>
+    </div>
     <div id="hostControls" class="row" hidden>
       <button data-act="prev">‹ Previous</button><button data-act="play">Play</button><button data-act="pause">Pause</button><button data-act="next">Next ›</button><button data-act="end">End class</button>
     </div>
@@ -137,6 +167,7 @@ function show(section) {
 function closeRoom() {
   navigation++;
   if (room && room.abort) room.abort.abort(); room = null;
+  speechSynthesis.cancel(); for (const url of pageCache.values()) URL.revokeObjectURL(url); pageCache.clear();
   $('question').value = ''; $('shared').checked = false; $('ask').disabled = false;
   $('log').replaceChildren(); $('room').hidden = true;
 }
@@ -187,11 +218,70 @@ function apply(e) {
   if (e.type === 'left') log(p.username + ' left.');
   if (e.type === 'question') log(p.username + ' asked (section ' + (p.section + 1) + '): ' + p.text);
   if (e.type === 'answer') log(p.username + ' answered: ' + p.answer);
+  if (e.type === 'board') { setBoard(p.fileId ? p : null); log(p.fileId ? 'Board: ' + p.name + (p.pages ? ', page ' + p.page + ' of ' + p.pages : '') + '.' : 'Board cleared.'); }
   if (e.type === 'ended') { room.playing = false; room.live = false; if (room.mode === 'live') { $('askBox').hidden = true; $('hostControls').hidden = true; } log('Class ended. It is now available as a recording.'); }
   if (room.mode === 'live') $('roomState').textContent = room.live === false ? 'Ended' : (room.playing ? 'Live — playing' : 'Live — paused') + ' • section ' + (room.section + 1) + ' of ' + room.lesson.sections.length;
 }
+// ---------- smart board and personal monitor ----------
+// The board shows the page the host chose. The monitor is the student's own copy of the same file:
+// their own page, their own size, a text view that can be enlarged, shown in high contrast and read aloud.
+const pageCache = new Map(); // "file:page" -> object URL; emptied when the room closes
+async function pageUrl(fileId, page) {
+  const key = fileId + ':' + page; if (pageCache.has(key)) return pageCache.get(key);
+  const res = await fetch('/v1/files/' + fileId + '/pages/' + page, { headers: { Authorization: 'Bearer ' + token } });
+  if (!res.ok) throw new Error('gone');
+  const url = URL.createObjectURL(await res.blob()); pageCache.set(key, url); return url;
+}
+async function pageWords(b, page) { return (await api('GET', '/v1/files/' + b.fileId + (b.state === 'ready' ? '/pages/' + page + '/text' : '/text'))).text; }
+function gone(screen) { const d = document.createElement('div'); d.className = 'gone'; d.textContent = 'This file is no longer available.'; screen.replaceChildren(d); }
+async function drawPage(screen, b, page, width) {
+  const mine = room, img = document.createElement('img');
+  img.alt = b.name + ', page ' + page + ' of ' + b.pages; if (width) img.style.width = width + '%';
+  try { img.src = await pageUrl(b.fileId, page); } catch { if (room === mine) gone(screen); return; }
+  if (room === mine) screen.replaceChildren(img);
+}
+async function drawText(screen, b, page, size) {
+  const mine = room, d = document.createElement('div'); d.className = 'pagetext'; d.style.fontSize = size + 'px';
+  try { d.textContent = (await pageWords(b, page)) || 'No words could be read from this page. Use Page view to see it.'; } catch { if (room === mine) gone(screen); return; }
+  if (room === mine) screen.replaceChildren(d);
+}
+function drawBoard() {
+  const b = room.board;
+  $('smartName').textContent = b ? b.name + (b.state === 'ready' ? ' — page ' + b.page + ' of ' + b.pages : ' — shown as text') : 'Nothing is on the board.';
+  if (!b) $('smartScreen').replaceChildren(); else if (b.state === 'ready') drawPage($('smartScreen'), b, b.page); else drawText($('smartScreen'), b, 1, 20);
+  $('boardPrev').disabled = !b || b.state !== 'ready' || b.page <= 1; $('boardNext').disabled = !b || b.state !== 'ready' || b.page >= b.pages; $('boardClear').disabled = !b;
+}
+function drawMonitor() {
+  const b = room.board, m = room.mon; speechSynthesis.cancel(); $('monSpeak').textContent = 'Read aloud';
+  const text = m.text || !b || b.state !== 'ready';
+  $('monFollow').setAttribute('aria-pressed', String(m.follow)); $('monPage').setAttribute('aria-pressed', String(!text)); $('monText').setAttribute('aria-pressed', String(!!text));
+  $('monContrast').setAttribute('aria-pressed', String(m.contrast)); $('monScreen').classList.toggle('contrast', m.contrast);
+  for (const id of ['monPrev', 'monNext', 'monPage', 'monText', 'monSmaller', 'monBigger', 'monContrast', 'monSpeak', 'monFollow']) $(id).disabled = !b;
+  if (!b) { $('monWhere').textContent = ''; $('monScreen').replaceChildren(); return; }
+  $('monPage').disabled = b.state !== 'ready'; $('monPrev').disabled = b.state !== 'ready' || m.page <= 1; $('monNext').disabled = b.state !== 'ready' || m.page >= b.pages;
+  $('monWhere').textContent = b.state === 'ready' ? 'Page ' + m.page + ' of ' + b.pages + (m.page === b.page ? '' : ' (the board is on page ' + b.page + ')') : 'Whole file as text';
+  if (text) drawText($('monScreen'), b, m.page, m.size); else drawPage($('monScreen'), b, m.page, m.zoom);
+}
+function setBoard(b) {
+  if (!room || !room.mon) return;
+  const changedFile = !b || !room.board || room.board.fileId !== b.fileId;
+  room.board = b;
+  if (b && (room.mon.follow || changedFile)) room.mon.page = b.page;
+  $('smart').hidden = !b && !room.host;
+  drawBoard(); drawMonitor();
+}
+async function loadBoardFiles() {
+  $('boardHost').hidden = true; if (!room.host) return;
+  try {
+    const files = (await api('GET', '/v1/orgs/' + $('org').value + '/files')).items;
+    $('boardFile').replaceChildren(...files.map(f => { const o = document.createElement('option'); o.value = f.id; o.textContent = f.name + (f.pageState === 'pending' ? ' (preparing…)' : f.pageState === 'ready' ? ' (' + f.pages + ' pages)' : ' (text only)'); return o; }));
+    $('boardHost').hidden = false; $('boardShow').disabled = !files.length; $('smart').hidden = false;
+    if (!files.length) $('smartName').textContent = 'Upload files in the dashboard to put them on the board.';
+  } catch { /* a student hosting a study party has no file library */ }
+}
 function enter(title, lesson, mode, saved = {}) {
-  room = { lesson, mode, section: 0, playing: false, seen: 0, q: saved.quizIndex || 0, score: saved.score || 0, done: saved.completed || false, ready: false };
+  room = { lesson, mode, section: 0, playing: false, seen: 0, q: saved.quizIndex || 0, score: saved.score || 0, done: saved.completed || false, ready: false, board: null, mon: { page: 1, follow: true, text: false, zoom: 100, size: 22, contrast: false } };
+  $('smart').hidden = true; $('boardHost').hidden = true; setBoard(null);
   $('question').value = ''; $('shared').checked = false; $('ask').disabled = false;
   $('browse').hidden = true; $('room').hidden = false; $('roomTitle').textContent = title; $('log').replaceChildren();
   $('hostControls').hidden = true; $('replayControls').hidden = mode !== 'replay'; $('askBox').hidden = mode !== 'live'; $('selfControls').hidden = mode !== 'self';
@@ -215,6 +305,7 @@ async function openLive(id) {
   enter(session.title, lesson, 'live', saved); room.id = id; room.host = session.hostId === me.id;
   for (const q of questions.items.filter(q => !q.shared)) log('Private question (only you): ' + q.text);
   $('hostControls').hidden = !room.host;
+  setBoard(session.board || null); loadBoardFiles();
   follow().catch(e => say(e.message));
 }
 // Follows the live stream with fetch so the token goes in a header, never in the URL.
@@ -236,7 +327,7 @@ async function follow() {
           if (block.startsWith(':')) continue;
           const type = /^event: (.*)$/m.exec(block)[1], data = JSON.parse(/^data: (.*)$/m.exec(block)[1]);
           if (room !== mine) return;
-          if (type === 'snapshot') { mine.playing = data.playing; mine.live = data.state !== 'ended'; show(data.section); say(''); $('roomState').textContent = mine.live ? (mine.playing ? 'Live — playing' : 'Live — paused') + ' • section ' + (mine.section + 1) + ' of ' + mine.lesson.sections.length : 'Ended'; continue; }
+          if (type === 'snapshot') { mine.playing = data.playing; mine.live = data.state !== 'ended'; show(data.section); setBoard(data.board || null); say(''); $('roomState').textContent = mine.live ? (mine.playing ? 'Live — playing' : 'Live — paused') + ' • section ' + (mine.section + 1) + ' of ' + mine.lesson.sections.length : 'Ended'; continue; }
           if (data.seq <= mine.seen) continue;
           mine.seen = data.seq; if (room === mine) apply(data);
         }
@@ -261,7 +352,7 @@ async function openReplay(id) {
 const stamp = ms => new Date(ms).toISOString().slice(14, 19);
 function tickClock() { if (room && room.mode === 'replay') $('rpClock').textContent = stamp(room.t) + ' / ' + stamp(room.end); }
 function seek(t) {
-  room.t = Math.max(0, Math.min(t, room.end)); room.index = 0; $('log').replaceChildren(); show(0);
+  room.t = Math.max(0, Math.min(t, room.end)); room.index = 0; $('log').replaceChildren(); show(0); setBoard(null);
   while (room.index < room.events.length && room.events[room.index].at <= room.t) apply(room.events[room.index++]);
   $('rpSection').value = room.section; tickClock();
 }
@@ -284,6 +375,27 @@ $('hostControls').onclick = guard(async e => {
   const act = e.target.dataset.act; if (!act) return;
   const body = act === 'prev' ? { action: 'goto', section: Math.max(0, room.section - 1) } : act === 'next' ? { action: 'goto', section: Math.min(room.lesson.sections.length - 1, room.section + 1) } : { action: act };
   await api('POST', '/v1/sessions/' + room.id + '/control', body);
+});
+const boardControl = body => api('POST', '/v1/sessions/' + room.id + '/control', { action: 'board', ...body });
+$('boardShow').onclick = guard(() => boardControl({ fileId: $('boardFile').value, page: 1 }));
+$('boardPrev').onclick = guard(() => boardControl({ fileId: room.board.fileId, page: room.board.page - 1 }));
+$('boardNext').onclick = guard(() => boardControl({ fileId: room.board.fileId, page: room.board.page + 1 }));
+$('boardClear').onclick = guard(() => boardControl({ fileId: null }));
+$('monFollow').onclick = () => { room.mon.follow = !room.mon.follow; if (room.mon.follow && room.board) room.mon.page = room.board.page; drawMonitor(); };
+// Turning a page yourself stops following, so the class board cannot pull you away mid-sentence.
+$('monPrev').onclick = () => { room.mon.follow = false; room.mon.page = Math.max(1, room.mon.page - 1); drawMonitor(); };
+$('monNext').onclick = () => { room.mon.follow = false; room.mon.page = Math.min(room.board.pages, room.mon.page + 1); drawMonitor(); };
+$('monPage').onclick = () => { room.mon.text = false; drawMonitor(); };
+$('monText').onclick = () => { room.mon.text = true; drawMonitor(); };
+$('monSmaller').onclick = () => { if (room.mon.text || room.board.state !== 'ready') room.mon.size = Math.max(14, room.mon.size - 4); else room.mon.zoom = Math.max(50, room.mon.zoom - 25); drawMonitor(); };
+$('monBigger').onclick = () => { if (room.mon.text || room.board.state !== 'ready') room.mon.size = Math.min(96, room.mon.size + 4); else room.mon.zoom = Math.min(400, room.mon.zoom + 25); drawMonitor(); };
+$('monContrast').onclick = () => { room.mon.contrast = !room.mon.contrast; if (room.mon.contrast) room.mon.text = true; drawMonitor(); };
+$('monSpeak').onclick = guard(async () => {
+  if (speechSynthesis.speaking) { speechSynthesis.cancel(); $('monSpeak').textContent = 'Read aloud'; return; }
+  const words = await pageWords(room.board, room.mon.page);
+  if (!words) throw new Error('There are no words to read on this page.');
+  const u = new SpeechSynthesisUtterance(words); u.onend = u.onerror = () => { $('monSpeak').textContent = 'Read aloud'; };
+  speechSynthesis.speak(u); $('monSpeak').textContent = 'Stop reading';
 });
 $('ask').onclick = guard(async () => { const mine = room, shared = $('shared').checked, text = $('question').value; $('ask').disabled = true; try { await api('POST', '/v1/sessions/' + mine.id + '/questions', { text, section: mine.section, shared }); if (room !== mine) return; $('question').value = ''; $('shared').checked = false; if (!shared) log('Private question (only you): ' + text); say(shared ? 'Question shared with the class.' : 'Question saved privately.'); } finally { if (room === mine) $('ask').disabled = false; } });
 $('selfPrev').onclick = () => show(Math.max(0, room.section - 1));
