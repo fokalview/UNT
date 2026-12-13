@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clareza — lobby</title>
+<style>
+  :root { --stone:#0d1512; --marble:#13241d; --vein:#24443a; --brass:#c9a45c; --brass-dim:#8a6f3a; --ink:#f3efe4; --muted:#b9c7bd; --flap:#0b0d0c; --flap-line:#2a2e2b; --open:#8fe0a8; --soon:#f0cf7a; --signup:#e9e4d6; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--stone); color:var(--ink); font:17px/1.5 Georgia, "Times New Roman", serif; }
+  header { padding:18px 28px; border-bottom:2px solid var(--brass-dim); display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap; background:var(--marble); }
+  header b { letter-spacing:.22em; color:var(--brass); font-size:1.25rem; }
+  main { max-width:1120px; margin:0 auto; padding:28px; display:grid; gap:26px; }
+  h2 { margin:0 0 14px; font-size:1.05rem; letter-spacing:.2em; text-transform:uppercase; color:var(--brass); font-weight:600; }
+  section { background:var(--marble); border:1px solid var(--vein); border-top:3px solid var(--brass); padding:22px; }
+  label { display:block; font:600 .85rem system-ui, "Segoe UI", sans-serif; color:var(--muted); margin:12px 0 4px; }
+  input, select { width:100%; padding:11px; background:#0a110e; color:var(--ink); border:1px solid var(--vein); font:16px system-ui, "Segoe UI", sans-serif; }
+  button { padding:10px 16px; background:#1b3a2e; color:var(--ink); border:1px solid var(--brass-dim); font:600 .95rem system-ui, "Segoe UI", sans-serif; cursor:pointer; }
+  button:hover, button:focus-visible { background:#27543f; outline:2px solid var(--brass); outline-offset:2px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:14px; }
+  .muted { color:var(--muted); font:.92rem system-ui, "Segoe UI", sans-serif; }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:0 16px; }
+  /* The departures-style board. */
+  .boardwrap { background:var(--flap); border:10px solid var(--brass-dim); outline:1px solid var(--brass); padding:18px 18px 10px; overflow-x:auto; }
+  .boardwrap caption { caption-side:top; text-align:center; font:700 1.5rem "Courier New", ui-monospace, monospace; letter-spacing:.5em; padding:4px 0 14px; color:var(--ink); }
+  table { width:100%; border-collapse:separate; border-spacing:0 6px; font:700 1.15rem "Courier New", ui-monospace, monospace; letter-spacing:.14em; text-transform:uppercase; }
+  th { text-align:left; font:600 .75rem system-ui, "Segoe UI", sans-serif; letter-spacing:.16em; color:var(--muted); padding:0 12px 4px; }
+  td { background:#151816; border-top:1px solid var(--flap-line); border-bottom:1px solid #000; padding:12px; vertical-align:middle; white-space:nowrap; }
+  td.title { white-space:normal; text-transform:none; letter-spacing:.02em; font:1rem Georgia, serif; }
+  td.act { text-align:right; white-space:nowrap; text-transform:none; letter-spacing:0; }
+  td.act button { margin-left:6px; }
+  .status-open { color:var(--open); } .status-soon { color:var(--soon); } .status-sign-ups { color:var(--signup); }
+  .empty td { text-align:center; color:var(--muted); text-transform:none; letter-spacing:0; font:1rem system-ui, sans-serif; }
+  /* Guide desk. */
+  .desk { display:grid; grid-template-columns:minmax(200px, 260px) 1fr; gap:20px; }
+  .desk [role=tablist] { display:grid; gap:8px; align-content:start; }
+  .desk [role=tab] { text-align:left; }
+  .desk [role=tab][aria-selected=true] { background:#27543f; border-color:var(--brass); }
+  .desk [role=tabpanel] { border-left:2px solid var(--vein); padding-left:20px; min-height:150px; }
+  .badge { display:inline-block; border:1px solid var(--open); color:var(--open); padding:2px 10px; font:600 .75rem system-ui, sans-serif; letter-spacing:.08em; }
+  @media (max-width:640px) { .desk { grid-template-columns:1fr; } .desk [role=tabpanel] { border-left:0; padding-left:0; } table { font-size:.95rem; letter-spacing:.06em; } }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header><b>CLAREZA</b><span id="who" class="muted">Not signed in</span></header>
+<main>
+  <section id="signin">
+    <h2>Sign in to enter the lobby</h2>
+    <div class="grid2">
+      <div><label for="username">Username</label><input id="username" autocomplete="username"></div>
+      <div><label for="password">Password</label><input id="password" type="password" autocomplete="current-password"></div>
+    </div>
+    <div class="row"><button id="login">Sign in</button><span class="muted">New here? Join with an invite on the <a href="/student" style="color:var(--brass)">student page</a>.</span></div>
+  </section>
+
+  <div id="hall" hidden>
+    <div class="row" style="margin:0 0 18px" id="orgRow" hidden><label for="org" style="margin:0">Organization</label><select id="org" style="max-width:320px"></select></div>
+
+    <div class="boardwrap">
+      <table aria-describedby="boardNote">
+        <caption>Class schedule</caption>
+        <thead><tr><th scope="col">Room</th><th scope="col">Class</th><th scope="col">Time</th><th scope="col">Status</th><th scope="col">Seats left</th><th scope="col"></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="boardNote" class="muted">Times are shown in your local time. The board refreshes every 15 seconds. You see how many seats are left, never who else signed up.</p>
+
+    <section id="plan" hidden style="margin-top:26px">
+      <h2>Schedule a class</h2>
+      <div class="grid2">
+        <div><label for="lesson">Published lesson</label><select id="lesson"></select></div>
+        <div><label for="room">Room name</label><input id="room" maxlength="40" placeholder="Classroom 01"></div>
+        <div><label for="when">Starts</label><input id="when" type="datetime-local"></div>
+        <div><label for="capacity">Seats</label><input id="capacity" type="number" min="1" max="500" value="30"></div>
+      </div>
+      <div class="row"><button id="add">Add to the board</button><span class="muted">Create and publish lessons in the <a href="/teacher" style="color:var(--brass)">teacher view</a>.</span></div>
+    </section>
+
+    <section style="margin-top:26px" aria-labelledby="deskTitle">
+      <h2 id="deskTitle">Guide desk <span class="badge">AUTOMATED · NOT A PERSON</span></h2>
+      <div class="desk">
+        <div role="tablist" aria-label="Guide topics" id="tabs"></div>
+        <div role="tabpanel" id="panel" tabindex="0" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+  <p id="status" class="muted" role="status" aria-live="polite"></p>
+</main>
+<script>
+'use strict';
+// The token lives in memory only: closing or reloading the tab signs you out.
+let token = '', me = null, timer = 0;
+const $ = id => document.getElementById(id);
+const say = text => { $('status').textContent = text || ''; };
+async function api(method, route, body) {
+  const res = await fetch(route, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+const guard = fn => async (...args) => { try { say(''); await fn(...args); } catch (e) { say(e.message); } };
+const org = () => $('org').value;
+const role = () => (me.memberships.find(m => m.orgId === org()) || {}).role;
+const canTeach = () => role() === 'owner' || role() === 'teacher';
+const cell = (text, cls) => { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; return td; };
+const clock = ms => new Date(ms).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const LABEL = { open: 'Open', soon: 'Soon', 'sign-ups': 'Sign-ups' };
+
+function render(items) {
+  const rows = items.map(slot => {
+    const tr = document.createElement('tr');
+    tr.append(cell(slot.room), cell(slot.title, 'title'), cell(clock(slot.startsAt)), cell(LABEL[slot.status] || slot.status, 'status-' + slot.status), cell(slot.seatsLeft + ' / ' + slot.capacity));
+    const act = cell('', 'act');
+    const button = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = guard(fn); act.append(b); };
+    const mine = slot.hostId === me.id;
+    if (slot.status === 'open') button('Enter class', () => { location.href = '/student'; });
+    else if (slot.signedUp) button('Withdraw', async () => { await api('POST', '/v1/schedule/' + slot.id + '/withdraw', {}); await refresh(); });
+    else if (!mine) { button('Sign up', async () => { await api('POST', '/v1/schedule/' + slot.id + '/signup', {}); await refresh(); say('You are signed up for ' + slot.title + '.'); }); if (!slot.seatsLeft) act.lastChild.disabled = true; }
+    if (mine && slot.status !== 'open') {
+      button('Open class', async () => { await api('POST', '/v1/schedule/' + slot.id + '/open', {}); await refresh(); say('Class opened. Run it from the teacher view.'); });
+      button('Cancel', async () => { await api('POST', '/v1/schedule/' + slot.id + '/cancel', {}); await refresh(); });
+    }
+    tr.append(act); return tr;
+  });
+  if (!rows.length) { const tr = document.createElement('tr'); tr.className = 'empty'; const td = cell('No classes are scheduled yet.'); td.colSpan = 6; tr.append(td); rows.push(tr); }
+  $('rows').replaceChildren(...rows);
+}
+async function refresh() { render((await api('GET', '/v1/orgs/' + org() + '/schedule')).items); }
+async function enterOrg() {
+  $('plan').hidden = !canTeach();
+  if (canTeach()) {
+    const lessons = (await api('GET', '/v1/orgs/' + org() + '/lessons')).items.filter(l => l.scope === 'published');
+    $('lesson').replaceChildren(...lessons.map(l => { const o = document.createElement('option'); o.value = l.id; o.textContent = l.title + ' (v' + l.version + ')'; return o; }));
+    $('add').disabled = !lessons.length;
+  }
+  await refresh();
+}
+$('login').onclick = guard(async () => {
+  const r = await api('POST', '/v1/auth/login', { username: $('username').value, password: $('password').value });
+  token = r.token; me = r; $('password').value = '';
+  if (!me.memberships.length) throw new Error('This account does not belong to an organization yet. Join with an invite on the student page.');
+  $('who').textContent = me.username;
+  $('org').replaceChildren(...me.memberships.map(m => { const o = document.createElement('option'); o.value = m.orgId; o.textContent = m.name + ' — ' + m.role; return o; }));
+  $('orgRow').hidden = me.memberships.length < 2;
+  $('signin').hidden = true; $('hall').hidden = false;
+  await enterOrg();
+  clearInterval(timer); timer = setInterval(() => refresh().catch(e => say(e.message)), 15000);
+});
+$('password').onkeydown = e => { if (e.key === 'Enter') $('login').click(); };
+$('org').onchange = guard(enterOrg);
+$('add').onclick = guard(async () => {
+  const startsAt = new Date($('when').value).getTime();
+  if (!Number.isFinite(startsAt)) throw new Error('Choose a start date and time.');
+  await api('POST', '/v1/orgs/' + org() + '/schedule', { lessonId: $('lesson').value, room: $('room').value, startsAt, capacity: Number($('capacity').value) });
+  $('room').value = ''; await refresh(); say('Added to the board.');
+});
+
+// The guide desk answers from fixed text. It is not an AI model and not a person.
+const GUIDE = [
+  ['Directions', 'Rooms on the board are classes, not places you have to find. When a class shows OPEN, choose Enter class and you are taken to it. Recordings of finished classes are on the student page, where you can replay them at your own speed.'],
+  ['Registration', 'Your teacher or organization owner gives you an invite code. Enter it on the student page with a username and a password of at least 12 characters. One code works once.'],
+  ['Sign-ups', 'Choose Sign up next to a class to hold a seat. The board shows how many seats are left. Only the class host can see who signed up. Changed your mind? Choose Withdraw and the seat is released.'],
+  ['Information', 'OPEN means the class is live now. SOON means it starts within 30 minutes. SIGN-UPS means it is later and taking seats. Questions you ask in class are private unless you choose to share them.'],
+];
+const tabs = GUIDE.map(([name], i) => { const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.id = 'tab' + i; b.textContent = name; b.onclick = () => show(i); return b; });
+$('tabs').append(...tabs);
+$('tabs').onkeydown = e => { const i = tabs.indexOf(document.activeElement); if (i < 0) return; const next = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1; if (next >= 0 && next < tabs.length) { e.preventDefault(); show(next); tabs[next].focus(); } };
+function show(i) { tabs.forEach((t, n) => { t.setAttribute('aria-selected', String(n === i)); t.tabIndex = n === i ? 0 : -1; }); $('panel').textContent = GUIDE[i][1]; $('panel').setAttribute('aria-labelledby', 'tab' + i); }
+show(0);
+</script>
+</body>
+</html>

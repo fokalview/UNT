@@ -8,8 +8,8 @@ UserSettings/
 *.csproj
 *.sln
 # Third-party asset packs: obtain from the Unity Asset Store, do not commit
-Clarenza-Auditorium/Assets/University Classroom/
-Clarenza-Auditorium/Assets/StudioNewPunch/
+Clareza-Auditorium/Assets/University Classroom/
+Clareza-Auditorium/Assets/StudioNewPunch/
 # Hosted service data
 *.db
 *.db-shm
