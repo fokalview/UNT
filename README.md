@@ -23,7 +23,7 @@ Hosted server and web pages (Node.js 22.5 or newer, no install step):
 node Clarenza-Auditorium/Server/server.js
 ```
 
-Then open http://127.0.0.1:8787/lobby (class schedule and guide desk), `/teacher` or `/student`.
+Then open http://127.0.0.1:8787/dashboard (teacher analytics, invitations, files), `/lobby` (class schedule and guide desk), `/teacher` or `/student`.
 
 Tests:
 

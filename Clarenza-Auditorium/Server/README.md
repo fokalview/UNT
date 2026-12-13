@@ -22,6 +22,10 @@ Then open one of the two views:
 - **Teacher view**, http://127.0.0.1:8787/teacher — create an organization, invite teachers and students,
   build a lesson from pasted source text, review and publish it, start and control a live class, answer
   shared questions, and read insights per lesson.
+- **Teacher dashboard**, http://127.0.0.1:8787/dashboard — analytics (active learners, completion, quiz results, 14-day
+  activity, a row per published lesson), invitations (bulk create with labels, join links, status, revoke) and a file
+  library (upload .txt, .md, .pptx, .docx; preview the text that was read; build an unpublished lesson draft from a file).
+  Its layout follows the FoKalView / SagittaIQ admin workspace.
 - **Lobby**, http://127.0.0.1:8787/lobby — the class schedule board (Open / Soon / Sign-ups), seat sign-ups, a form for
   teachers to schedule and open classes, and a guide desk with fixed help text (labelled automated, not a person).
 - **Student view**, http://127.0.0.1:8787/student — join with an invite, follow a live class, replay a
@@ -82,6 +86,12 @@ No video is stored.
 - The schedule board shows seat counts to every member and names of those signed up only to the class host
   and the organization owner. Only the host can open a scheduled class. Ended, cancelled and stale slots
   (not opened within two hours of their start) leave the board.
+- Teaching files are visible to the organization's teachers and owner only; students get `403`. A lesson draft built
+  from a file is unpublished until a teacher reviews and publishes it.
+- Analytics are counts: no usernames, no private study lessons, no private questions, no notes. In a very small
+  class a count can still point at one person, so treat the dashboard as staff-only.
+- Uploads are parsed with a built-in reader: Office files are unzipped with size limits, encrypted or oversized
+  archives are refused, and nothing in a file is executed.
 - Only the host controls a session. An ended session cannot be changed.
 - A question is private unless its author sets `shared: true`. Private questions are never
   broadcast, never in a recording and never in insights.
@@ -102,7 +112,7 @@ All bodies are JSON. All routes except register, login, `/health` and the two pa
 | `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me` | Session token (8 hours) and memberships |
 | `POST /v1/orgs` | Create another organization |
 | `GET /v1/orgs/:org/members` | Members and roles |
-| `POST /v1/orgs/:org/invites` | `{role, hours?}` returns a single-use code, shown once |
+| `POST /v1/orgs/:org/invites` | `{role, hours?, label?}` returns a single-use code, shown once |
 | `POST /v1/invites/accept` | `{code}` for a signed-in user |
 | `GET /v1/orgs/:org/lessons` | Latest published version per family plus your own newer work; `?all=1` for every visible version |
 | `POST /v1/orgs/:org/lessons` | `{scope: study|draft|published, reviewed?, parentId?, document}` |
@@ -112,6 +122,12 @@ All bodies are JSON. All routes except register, login, `/health` and the two pa
 | `POST /v1/lessons/:id/attempts` | `{question, selected}`; the server marks it. First attempt counts |
 | `POST /v1/orgs/:org/sessions` | `{lessonId, visibility: org|invite, title?}`. `invite` returns a `joinCode` |
 | `GET /v1/orgs/:org/sessions?state=live|ended` | Sessions you may see |
+| `GET /v1/orgs/:org/invites` | Teacher: invites they created; owner: all. Status `pending`, `used`, `revoked`, `expired`. Never returns codes |
+| `POST /v1/invites/:id/revoke` | Creator or owner, before the invite is used |
+| `GET /v1/orgs/:org/analytics?tz=` | Teacher or owner: totals, 14 days of activity (`tz` = viewer's UTC offset in minutes), one row per published lesson |
+| `GET /v1/orgs/:org/files`, `POST` same | Teacher or owner. Upload `{name, data}` with `data` base64, up to 5 MB; 200 MB per organization |
+| `GET /v1/files/:id`, `GET /v1/files/:id/download`, `POST /v1/files/:id/delete` | Metadata with a text preview; the original bytes; delete by uploader or owner |
+| `POST /v1/files/:id/lesson` | `{topic?, level, minutes, language?}` queues a lesson job from the file's text; poll `GET /v1/jobs/:id` |
 | `GET /v1/orgs/:org/schedule` | The board: upcoming and live classes with `status` (`open`, `soon`, `sign-ups`), `seatsLeft`, `signedUp` |
 | `POST /v1/orgs/:org/schedule` | Teacher or owner: `{lessonId, room, startsAt (ms), capacity?, title?}`; published lessons only |
 | `POST /v1/schedule/:id/signup`, `POST /v1/schedule/:id/withdraw` | Hold or release a seat |
@@ -152,7 +168,13 @@ Schedule and lobby, tested on 2026-12-13 with Node v22.23.5 on Linux and headles
 (roles, statuses over time, capacity, idempotent sign-up, withdrawal, host-only opening, cancelling,
 cross-organization `404`s) and 1 real-browser test (`Server/test/lobby.browser.test.js`: a student signs
 up, a teacher schedules through the form and opens the class, a live session exists, no page errors).
-The whole suite is now 12 tests. Not verified: the lobby on a phone, with a screen reader, or under load.
+ Not verified: the lobby on a phone, with a screen reader, or under load.
+
+Dashboard, tested on 2026-12-13: 4 API tests (text extraction from real .pptx and .docx archives built in the test,
+a refused decompression bomb, upload limits, staff-only access, cross-organization `404`s, invite labels, listing
+and revoking, analytics totals and day buckets, no leaked names or private content) and 1 real-browser test
+(`Server/test/dashboard.browser.test.js`). Not verified: real teachers' files (complex decks may read poorly),
+PDF (not supported), the dashboard on a phone or with a screen reader, and analytics at scale.
 
 Not verified in that original API-only run (see the Stage 1 report for subsequent browser checks):
 

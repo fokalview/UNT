@@ -275,6 +275,8 @@ setInterval(() => {
 }, 250);
 
 $('login').onclick = guard(async () => signedIn(await api('POST', '/v1/auth/login', { username: $('username').value, password: $('password').value })));
+// A join link from the teacher dashboard carries the invite after the # so it is never sent to the server.
+{ const m = /^#invite=([A-Za-z0-9_-]{6,40})$/.exec(location.hash); if (m) { $('invite').value = m[1]; history.replaceState(null, '', location.pathname); say('Invite code filled in. Choose a username and a password, then Join with invite.'); } }
 $('register').onclick = guard(async () => signedIn(await api('POST', '/v1/auth/register', { username: $('username').value, password: $('password').value, invite: $('invite').value.trim() })));
 $('refresh').onclick = guard(refresh); $('org').onchange = guard(async () => { closeRoom(); await refresh(); });
 $('signout').onclick = guard(async () => { const logout = api('POST', '/v1/auth/logout', {}); closeRoom(); refreshId++; token = ''; me = null; for (const id of ['live','ended','lessons']) $(id).replaceChildren(); $('browse').hidden = true; $('signin').hidden = false; $('who').textContent = 'Not signed in'; await logout; });

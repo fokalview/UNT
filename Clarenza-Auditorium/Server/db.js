@@ -64,6 +64,11 @@ CREATE INDEX IF NOT EXISTS schedule_org ON schedule_slots(org_id, starts_at);
 CREATE TABLE IF NOT EXISTS schedule_signups (
   slot_id TEXT NOT NULL REFERENCES schedule_slots(id), user_id TEXT NOT NULL REFERENCES users(id),
   at INTEGER NOT NULL, PRIMARY KEY (slot_id, user_id));
+CREATE TABLE IF NOT EXISTS files (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), owner_id TEXT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, text TEXT NOT NULL,
+  created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS files_org ON files(org_id, created_at);
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
   kind TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued','running','ready','failed')),
@@ -74,6 +79,10 @@ function open(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA); // idempotent: every statement is IF NOT EXISTS
+  // Columns added after the first release. Existing databases gain them in place; no data is rewritten.
+  const have = new Set(db.prepare('PRAGMA table_info(invites)').all().map(c => c.name));
+  for (const [name, type] of [['id', 'TEXT'], ['label', 'TEXT'], ['created_at', 'INTEGER'], ['revoked', 'INTEGER NOT NULL DEFAULT 0']]) if (!have.has(name)) db.exec('ALTER TABLE invites ADD COLUMN ' + name + ' ' + type);
+  db.exec('UPDATE invites SET id = lower(hex(randomblob(16))) WHERE id IS NULL');
   return db;
 }
 

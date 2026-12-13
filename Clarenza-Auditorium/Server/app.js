@@ -9,6 +9,7 @@ const path = require('node:path');
 const { open } = require('./db');
 const { validateLesson, contentOf } = require('./lesson');
 const { offlineGenerator } = require('./generator');
+const { extract, toPassages, ExtractError } = require('./extract');
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const fail = (status, message) => { throw new HttpError(status, message); };
@@ -102,7 +103,7 @@ function createApp(options = {}) {
   // ---------- organizations and invites ----------
   function redeemInvite(code, userId) {
     const invite = one('SELECT * FROM invites WHERE code_hash = ?', sha(code));
-    if (!invite || invite.used_by || invite.expires_at < now()) fail(400, 'This invite is invalid, used or expired.');
+    if (!invite || invite.used_by || invite.revoked || invite.expires_at < now()) fail(400, 'This invite is invalid, used or expired.');
     if (one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', invite.org_id, userId)) fail(409, 'You already belong to this organization.');
     run('UPDATE invites SET used_by = ? WHERE code_hash = ?', userId, invite.code_hash);
     run('INSERT INTO memberships (org_id, user_id, role) VALUES (?,?,?)', invite.org_id, userId, invite.role);
@@ -115,8 +116,28 @@ function createApp(options = {}) {
     const hours = Number.isInteger(body.hours) ? body.hours : 72;
     if (hours < 1 || hours > 720) fail(400, 'Invite lifetime must be 1–720 hours.');
     const code = crypto.randomBytes(9).toString('base64url');
-    run('INSERT INTO invites (code_hash, org_id, role, created_by, expires_at) VALUES (?,?,?,?,?)', sha(code), orgId, body.role, user.id, now() + hours * 3600000);
-    return { code, role: body.role, expiresAt: now() + hours * 3600000 }; // the code is shown once and never stored in clear
+    // An optional label ("Ada, Year 9") lets the teacher tell pending invites apart. It is a note, not an identity.
+    const label = body.label === undefined || body.label === '' ? null : text(body.label, 1, 80, 'Label');
+    const id = newId();
+    run('INSERT INTO invites (code_hash, org_id, role, created_by, expires_at, id, label, created_at) VALUES (?,?,?,?,?,?,?,?)', sha(code), orgId, body.role, user.id, now() + hours * 3600000, id, label, now());
+    return { id, code, role: body.role, label: label || '', expiresAt: now() + hours * 3600000 }; // the code is shown once and never stored in clear
+  }
+  // Owners see every invite; a teacher sees the ones they created. Codes are never returned.
+  const inviteOut = i => ({ id: i.id, role: i.role, label: i.label || '', createdBy: i.creator, createdAt: i.created_at || 0, expiresAt: i.expires_at,
+    usedBy: i.used_name || '', status: i.used_by ? 'used' : i.revoked ? 'revoked' : i.expires_at < now() ? 'expired' : 'pending' });
+  function listInvites(user, orgId) {
+    const role = roleIn(user, orgId);
+    if (!canTeach(role)) fail(403, 'Invitations are managed by teachers.');
+    const rows = all('SELECT i.*, c.username AS creator, u.username AS used_name FROM invites i JOIN users c ON c.id = i.created_by LEFT JOIN users u ON u.id = i.used_by WHERE i.org_id = ? AND (? = 1 OR i.created_by = ?) ORDER BY i.created_at DESC, i.expires_at DESC LIMIT 500', orgId, role === 'owner' ? 1 : 0, user.id);
+    return { items: rows.map(inviteOut) };
+  }
+  function revokeInvite(user, inviteId) {
+    const invite = one('SELECT * FROM invites WHERE id = ?', String(inviteId));
+    if (!invite || !one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', invite.org_id, user.id)) fail(404, 'Not found.');
+    if (invite.created_by !== user.id && roleIn(user, invite.org_id) !== 'owner') fail(403, 'You cannot revoke this invite.');
+    if (invite.used_by) fail(409, 'This invite has already been used.');
+    run('UPDATE invites SET revoked = 1 WHERE id = ?', invite.id);
+    return { id: invite.id, status: 'revoked' };
   }
 
   // ---------- lessons ----------
@@ -446,6 +467,118 @@ function createApp(options = {}) {
     };
   }
 
+  // ---------- teaching files ----------
+  // Teachers upload source material; the server keeps the original and the text it could read from it.
+  // Files belong to the organization's staff. Students never see them: what students get is a
+  // lesson a teacher reviewed and published.
+  const FILE_BYTES = 5 * 1024 * 1024, ORG_FILE_BYTES = 200 * 1024 * 1024, FILE_TEXT = 400000;
+  function staffOf(user, orgId) { const role = roleIn(user, orgId); if (!canTeach(role)) fail(403, 'Teaching files are for teachers.'); return role; }
+  function fileFor(user, fileId) {
+    const f = one('SELECT id, org_id, owner_id, name, kind, size, text, created_at FROM files WHERE id = ?', String(fileId));
+    if (!f || !one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', f.org_id, user.id)) fail(404, 'Not found.');
+    staffOf(user, f.org_id);
+    return f;
+  }
+  function fileOut(f, full) {
+    const { passages, truncated } = toPassages(f.text);
+    const meta = { id: f.id, orgId: f.org_id, ownerId: f.owner_id, uploadedBy: one('SELECT username FROM users WHERE id = ?', f.owner_id).username, name: f.name, kind: f.kind, size: f.size, createdAt: f.created_at, characters: f.text.length, passages: passages.length, truncated };
+    return full ? { ...meta, preview: f.text.slice(0, 2000) } : meta;
+  }
+  function uploadFile(user, orgId, body) {
+    staffOf(user, orgId);
+    limit('upload:' + user.id, 30, 600000);
+    if (typeof body.name !== 'string' || typeof body.data !== 'string') fail(400, 'Send a file name and its contents.');
+    // Keep only the last path segment and drop control characters; the name is shown and used for downloads.
+    const name = text(body.name.split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f"]/g, ''), 1, 120, 'File name');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) fail(400, 'File contents must be base64.');
+    const data = Buffer.from(body.data, 'base64');
+    if (!data.length) fail(400, 'This file is empty.');
+    if (data.length > FILE_BYTES) fail(413, 'Files can be up to 5 MB.');
+    const stored = one('SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE org_id = ?', orgId).n;
+    if (stored + data.length > ORG_FILE_BYTES) fail(413, 'This organization has used its 200 MB of file storage. Delete files you no longer need.');
+    let read;
+    try { read = extract(name, data); } catch (e) { if (e instanceof ExtractError) fail(400, e.message); throw e; }
+    if (!read.text.trim()) fail(400, 'No readable text was found in this file.');
+    const id = newId();
+    run('INSERT INTO files (id, org_id, owner_id, name, kind, size, data, text, created_at) VALUES (?,?,?,?,?,?,?,?,?)', id, orgId, user.id, name, read.kind, data.length, data, read.text.slice(0, FILE_TEXT), now());
+    return fileOut(fileFor(user, id), true);
+  }
+  function listFiles(user, orgId) {
+    staffOf(user, orgId);
+    return { items: all('SELECT id, org_id, owner_id, name, kind, size, text, created_at FROM files WHERE org_id = ? ORDER BY created_at DESC LIMIT 500', orgId).map(f => fileOut(f)), usedBytes: one('SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE org_id = ?', orgId).n, limitBytes: ORG_FILE_BYTES };
+  }
+  function downloadFile(user, fileId, res) {
+    const f = fileFor(user, fileId), data = one('SELECT data FROM files WHERE id = ?', f.id).data;
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.name), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(Buffer.from(data));
+  }
+  function deleteFile(user, fileId) {
+    const f = fileFor(user, fileId);
+    if (f.owner_id !== user.id && roleIn(user, f.org_id) !== 'owner') fail(403, 'Only the uploader or the owner can delete this file.');
+    run('DELETE FROM files WHERE id = ?', f.id);
+    return { ok: true };
+  }
+  // Start a lesson draft from a file. The result is a job like any other: the teacher still reviews
+  // every section before anything is published.
+  function lessonFromFile(user, fileId, body) {
+    const f = fileFor(user, fileId), { passages, truncated } = toPassages(f.text);
+    const job = createJob(user, f.org_id, { kind: 'lesson', topic: body.topic === undefined ? f.name.replace(/\.[^.]+$/, '') : body.topic, level: body.level, minutes: body.minutes, language: body.language, sources: passages });
+    return { ...job, passages: passages.length, truncated };
+  }
+
+  // ---------- analytics (the teacher dashboard) ----------
+  // Counts only. No usernames, no private study lessons, no private questions, no notes.
+  function analytics(user, orgId, query) {
+    if (!canTeach(roleIn(user, orgId))) fail(403, 'Analytics are for teachers.');
+    const DAY = 86400000, t = now();
+    // Day boundaries follow the viewer's clock: tz is their offset from UTC in minutes (east positive).
+    const tz = Number(query.get('tz')); const shift = (Number.isInteger(tz) && Math.abs(tz) <= 840 ? tz : 0) * 60000;
+    const dayOf = ms => Math.floor((ms + shift) / DAY), today = dayOf(t), since = (today - 13) * DAY - shift;
+    const count = (sql, ...p) => one(sql, ...p).n;
+    const members = { owner: 0, teacher: 0, student: 0 };
+    for (const r of all('SELECT role, COUNT(*) AS n FROM memberships WHERE org_id = ? GROUP BY role', orgId)) members[r.role] = r.n;
+    const P = "FROM lessons l WHERE l.org_id = ? AND l.scope = 'published'";
+    const studentsOnly = 'AND x.user_id IN (SELECT user_id FROM memberships WHERE org_id = ? AND role = ?)';
+    const active = new Set();
+    for (const sql of ['SELECT DISTINCT x.user_id AS u FROM progress x JOIN lessons l ON l.id = x.lesson_id WHERE l.org_id = ? AND l.scope = \'published\' AND x.updated_at > ? ' + studentsOnly,
+      'SELECT DISTINCT x.user_id AS u FROM quiz_attempts x JOIN lessons l ON l.id = x.lesson_id WHERE l.org_id = ? AND l.scope = \'published\' AND x.at > ? ' + studentsOnly,
+      'SELECT DISTINCT x.user_id AS u FROM session_members x JOIN sessions s ON s.id = x.session_id WHERE s.org_id = ? AND s.visibility = \'org\' AND x.joined_at > ? ' + studentsOnly])
+      for (const r of all(sql, orgId, t - 7 * DAY, orgId, 'student')) active.add(r.u);
+    const quiz = one('SELECT COUNT(*) AS attempts, COALESCE(SUM(a.correct), 0) AS correct FROM quiz_attempts a JOIN lessons l ON l.id = a.lesson_id WHERE l.org_id = ? AND l.scope = \'published\'', orgId);
+    const prog = one('SELECT COUNT(*) AS started, COALESCE(SUM(p.completed), 0) AS completed FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.org_id = ? AND l.scope = \'published\'', orgId);
+    const totals = {
+      members, activeLearners7d: active.size,
+      lessons: { published: count('SELECT COUNT(DISTINCT l.family_id) AS n ' + P, orgId), drafts: count("SELECT COUNT(DISTINCT family_id) AS n FROM lessons WHERE org_id = ? AND scope = 'draft' AND owner_id = ?", orgId, user.id) },
+      classes: { live: count("SELECT COUNT(*) AS n FROM sessions WHERE org_id = ? AND state = 'live' AND visibility = 'org'", orgId), ended: count("SELECT COUNT(*) AS n FROM sessions WHERE org_id = ? AND state = 'ended' AND visibility = 'org'", orgId), scheduled: listSchedule(user, orgId).items.filter(x => x.status !== 'open').length },
+      started: prog.started, completed: prog.completed, completionRate: prog.started ? prog.completed / prog.started : 0,
+      quizAnswers: quiz.attempts, correctRate: quiz.attempts ? quiz.correct / quiz.attempts : 0,
+      pendingInvites: count('SELECT COUNT(*) AS n FROM invites WHERE org_id = ? AND used_by IS NULL AND revoked = 0 AND expires_at > ?', orgId, t),
+      files: count('SELECT COUNT(*) AS n FROM files WHERE org_id = ?', orgId),
+      unansweredQuestions: count("SELECT COUNT(*) AS n FROM questions WHERE org_id = ? AND shared = 1 AND answer IS NULL", orgId),
+    };
+    // Fourteen days of activity, oldest first.
+    const days = Array.from({ length: 14 }, (_, i) => ({ day: new Date((today - 13 + i) * DAY).toISOString().slice(0, 10), quizAnswers: 0, classJoins: 0, lessonsStudied: 0 }));
+    const tally = (rows, key) => { for (const r of rows) { const i = dayOf(r.at) - (today - 13); if (i >= 0 && i < 14) days[i][key]++; } };
+    tally(all('SELECT a.at AS at FROM quiz_attempts a JOIN lessons l ON l.id = a.lesson_id WHERE l.org_id = ? AND l.scope = \'published\' AND a.at >= ?', orgId, since), 'quizAnswers');
+    tally(all('SELECT m.joined_at AS at FROM session_members m JOIN sessions s ON s.id = m.session_id WHERE s.org_id = ? AND s.visibility = \'org\' AND m.user_id <> s.host_id AND m.joined_at >= ?', orgId, since), 'classJoins');
+    tally(all('SELECT p.updated_at AS at FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.org_id = ? AND l.scope = \'published\' AND p.updated_at >= ?', orgId, since), 'lessonsStudied');
+    // One row per published lesson family, across all of its published versions.
+    const lessons = all('SELECT l.family_id, MAX(l.version) AS version ' + P + ' GROUP BY l.family_id', orgId).map(f => {
+      const latest = one("SELECT id, title, document FROM lessons WHERE family_id = ? AND version = ?", f.family_id, f.version);
+      const ids = "(SELECT id FROM lessons WHERE family_id = ? AND scope = 'published')";
+      const p = one('SELECT COUNT(*) AS started, COALESCE(SUM(completed), 0) AS completed FROM progress WHERE lesson_id IN ' + ids, f.family_id);
+      const a = one('SELECT COUNT(*) AS attempts, COALESCE(SUM(correct), 0) AS correct FROM quiz_attempts WHERE lesson_id IN ' + ids, f.family_id);
+      const worst = one('SELECT question, COUNT(*) AS attempts, SUM(1 - correct) AS misses FROM quiz_attempts WHERE lesson_id = ? GROUP BY question ORDER BY CAST(SUM(1 - correct) AS REAL) / COUNT(*) DESC, COUNT(*) DESC LIMIT 1', latest.id);
+      const doc = JSON.parse(latest.document);
+      return { lessonId: latest.id, familyId: f.family_id, title: latest.title, version: f.version, started: p.started, completed: p.completed, completionRate: p.started ? p.completed / p.started : 0,
+        quizAnswers: a.attempts, correctRate: a.attempts ? a.correct / a.attempts : 0,
+        hardestQuestion: worst && worst.misses > 0 && doc.quiz[worst.question] ? { question: doc.quiz[worst.question].question, missRate: worst.misses / worst.attempts, attempts: worst.attempts } : null,
+        classes: count("SELECT COUNT(*) AS n FROM sessions WHERE visibility = 'org' AND lesson_id IN " + ids, f.family_id),
+        sharedQuestions: count('SELECT COUNT(*) AS n FROM questions WHERE shared = 1 AND lesson_id IN ' + ids, f.family_id) };
+    }).sort((x, y) => y.started - x.started || x.title.localeCompare(y.title));
+    return { generatedAt: t, totals, days, lessons };
+  }
+
   // ---------- jobs ----------
   function createJob(user, orgId, body) {
     roleIn(user, orgId);
@@ -493,6 +626,8 @@ function createApp(options = {}) {
   route('POST', '/v1/orgs', c => { const id = newId(), name = text(c.body.name, 3, 80, 'Organization name'); tx(() => { run('INSERT INTO orgs (id, name, created_by, created_at) VALUES (?,?,?,?)', id, name, c.user.id, now()); run('INSERT INTO memberships (org_id, user_id, role) VALUES (?,?,?)', id, c.user.id, 'owner'); }); return { orgId: id, name, role: 'owner' }; });
   route('GET', '/v1/orgs/:org/members', c => { roleIn(c.user, c.p.org); return { items: all('SELECT u.id, u.username, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = ? ORDER BY u.username', c.p.org) }; });
   route('POST', '/v1/orgs/:org/invites', c => createInvite(c.user, c.p.org, c.body));
+  route('GET', '/v1/orgs/:org/invites', c => listInvites(c.user, c.p.org));
+  route('POST', '/v1/invites/:id/revoke', c => revokeInvite(c.user, c.p.id));
   route('POST', '/v1/invites/accept', c => { limit('invite:' + c.user.id, 10, 60000); return tx(() => redeemInvite(String(c.body.code || ''), c.user.id)); });
   route('GET', '/v1/orgs/:org/lessons', c => listLessons(c.user, c.p.org, c.query));
   route('POST', '/v1/orgs/:org/lessons', c => saveLesson(c.user, c.p.org, c.body));
@@ -520,15 +655,22 @@ function createApp(options = {}) {
   route('GET', '/v1/sessions/:id/questions', c => myQuestions(c.user, c.p.id));
   route('POST', '/v1/questions/:id/answer', c => answer(c.user, c.p.id, c.body));
   route('GET', '/v1/orgs/:org/insights', c => insights(c.user, c.p.org, c.query));
+  route('GET', '/v1/orgs/:org/analytics', c => analytics(c.user, c.p.org, c.query));
+  route('GET', '/v1/orgs/:org/files', c => listFiles(c.user, c.p.org));
+  route('POST', '/v1/orgs/:org/files', c => uploadFile(c.user, c.p.org, c.body), { maxBody: 7500000 });
+  route('GET', '/v1/files/:id', c => fileOut(fileFor(c.user, c.p.id), true));
+  route('GET', '/v1/files/:id/download', c => downloadFile(c.user, c.p.id, c.res), { raw: true });
+  route('POST', '/v1/files/:id/delete', c => deleteFile(c.user, c.p.id));
+  route('POST', '/v1/files/:id/lesson', c => lessonFromFile(c.user, c.p.id, c.body));
   route('POST', '/v1/orgs/:org/jobs', c => createJob(c.user, c.p.org, c.body));
   route('GET', '/v1/jobs/:id', c => getJob(c.user, c.p.id));
 
   // Student view (/student, also / and /watch), teacher view (/teacher) and the lobby board (/lobby).
-  const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html', '/lobby': 'lobby.html' };
-  async function readBody(req) {
+  const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html', '/lobby': 'lobby.html', '/dashboard': 'dashboard.html' };
+  async function readBody(req, maxBody = 300000) {
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) fail(415, 'Send application/json.');
     const chunks = []; let size = 0;
-    for await (const chunk of req) { size += chunk.length; if (size > 300000) fail(413, 'Request too large.'); chunks.push(chunk); }
+    for await (const chunk of req) { size += chunk.length; if (size > maxBody) fail(413, 'Request too large.'); chunks.push(chunk); }
     let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { fail(400, 'Invalid JSON.'); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Invalid JSON.');
     return body;
@@ -548,8 +690,10 @@ function createApp(options = {}) {
         // state-changing requests that carry a foreign Origin are refused.
         const origin = req.headers.origin;
         if (origin && req.method !== 'GET' && origin !== 'http://' + req.headers.host && origin !== 'https://' + req.headers.host) fail(403, 'Cross-site requests are not allowed.');
-        const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
-        const user = r.open ? null : authenticate(req);
+        // Routes that accept a large body check the sign-in first, so strangers cannot make the server buffer megabytes.
+        const early = r.maxBody && !r.open ? authenticate(req) : null;
+        const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, r.maxBody) : {};
+        const user = r.open ? null : early || authenticate(req);
         const result = r.handler({ req, res, body, user, p: m.groups || {}, query: url.searchParams });
         if (!r.raw) send(res, 200, result);
         return;
