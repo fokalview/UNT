@@ -9,7 +9,7 @@ const path = require('node:path');
 const { open } = require('./db');
 const { validateLesson, contentOf } = require('./lesson');
 const { offlineGenerator } = require('./generator');
-const { extract, toPassages, ExtractError } = require('./extract');
+const { extract, view, toPassages, ExtractError } = require('./extract');
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const fail = (status, message) => { throw new HttpError(status, message); };
@@ -471,7 +471,7 @@ function createApp(options = {}) {
   // Teachers upload source material; the server keeps the original and the text it could read from it.
   // Files belong to the organization's staff. Students never see them: what students get is a
   // lesson a teacher reviewed and published.
-  const FILE_BYTES = 5 * 1024 * 1024, ORG_FILE_BYTES = 200 * 1024 * 1024, FILE_TEXT = 400000;
+  const FILE_BYTES = 15 * 1024 * 1024, ORG_FILE_BYTES = 500 * 1024 * 1024, FILE_TEXT = 400000;
   function staffOf(user, orgId) { const role = roleIn(user, orgId); if (!canTeach(role)) fail(403, 'Teaching files are for teachers.'); return role; }
   function fileFor(user, fileId) {
     const f = one('SELECT id, org_id, owner_id, name, kind, size, text, created_at FROM files WHERE id = ?', String(fileId));
@@ -481,7 +481,7 @@ function createApp(options = {}) {
   }
   function fileOut(f, full) {
     const { passages, truncated } = toPassages(f.text);
-    const meta = { id: f.id, orgId: f.org_id, ownerId: f.owner_id, uploadedBy: one('SELECT username FROM users WHERE id = ?', f.owner_id).username, name: f.name, kind: f.kind, size: f.size, createdAt: f.created_at, characters: f.text.length, passages: passages.length, truncated };
+    const meta = { id: f.id, orgId: f.org_id, ownerId: f.owner_id, uploadedBy: one('SELECT username FROM users WHERE id = ?', f.owner_id).username, name: f.name, kind: f.kind, size: f.size, createdAt: f.created_at, characters: f.text.length, passages: passages.length, truncated, readable: f.text.trim().length > 0 };
     return full ? { ...meta, preview: f.text.slice(0, 2000) } : meta;
   }
   function uploadFile(user, orgId, body) {
@@ -493,12 +493,13 @@ function createApp(options = {}) {
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) fail(400, 'File contents must be base64.');
     const data = Buffer.from(body.data, 'base64');
     if (!data.length) fail(400, 'This file is empty.');
-    if (data.length > FILE_BYTES) fail(413, 'Files can be up to 5 MB.');
+    if (data.length > FILE_BYTES) fail(413, 'Files can be up to 15 MB.');
     const stored = one('SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE org_id = ?', orgId).n;
-    if (stored + data.length > ORG_FILE_BYTES) fail(413, 'This organization has used its 200 MB of file storage. Delete files you no longer need.');
+    if (stored + data.length > ORG_FILE_BYTES) fail(413, 'This organization has used its 500 MB of file storage. Delete files you no longer need.');
     let read;
     try { read = extract(name, data); } catch (e) { if (e instanceof ExtractError) fail(400, e.message); throw e; }
-    if (!read.text.trim()) fail(400, 'No readable text was found in this file.');
+    // A PDF with no readable words (a scan, or a protected file) is still kept: it can be viewed, just not turned into a lesson.
+    if (!read.text.trim() && read.kind !== 'pdf') fail(400, 'No readable text was found in this file.');
     const id = newId();
     run('INSERT INTO files (id, org_id, owner_id, name, kind, size, data, text, created_at) VALUES (?,?,?,?,?,?,?,?,?)', id, orgId, user.id, name, read.kind, data.length, data, read.text.slice(0, FILE_TEXT), now());
     return fileOut(fileFor(user, id), true);
@@ -512,6 +513,13 @@ function createApp(options = {}) {
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.name), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(Buffer.from(data));
   }
+  // What the dashboard needs to show the file: headings and paragraphs, slides, sheets. A PDF is drawn by the
+  // browser from the original bytes, so its view only says how many pages there are.
+  function viewFile(user, fileId) {
+    const f = fileFor(user, fileId);
+    try { return { id: f.id, name: f.name, readable: f.text.trim().length > 0, ...view(f.kind, Buffer.from(one('SELECT data FROM files WHERE id = ?', f.id).data)) }; }
+    catch (e) { if (e instanceof ExtractError) fail(400, e.message); throw e; }
+  }
   function deleteFile(user, fileId) {
     const f = fileFor(user, fileId);
     if (f.owner_id !== user.id && roleIn(user, f.org_id) !== 'owner') fail(403, 'Only the uploader or the owner can delete this file.');
@@ -522,6 +530,7 @@ function createApp(options = {}) {
   // every section before anything is published.
   function lessonFromFile(user, fileId, body) {
     const f = fileFor(user, fileId), { passages, truncated } = toPassages(f.text);
+    if (!passages.length) fail(400, 'This file has no readable text, so a lesson cannot be built from it. It may be a scan or a protected PDF.');
     const job = createJob(user, f.org_id, { kind: 'lesson', topic: body.topic === undefined ? f.name.replace(/\.[^.]+$/, '') : body.topic, level: body.level, minutes: body.minutes, language: body.language, sources: passages });
     return { ...job, passages: passages.length, truncated };
   }
@@ -657,8 +666,9 @@ function createApp(options = {}) {
   route('GET', '/v1/orgs/:org/insights', c => insights(c.user, c.p.org, c.query));
   route('GET', '/v1/orgs/:org/analytics', c => analytics(c.user, c.p.org, c.query));
   route('GET', '/v1/orgs/:org/files', c => listFiles(c.user, c.p.org));
-  route('POST', '/v1/orgs/:org/files', c => uploadFile(c.user, c.p.org, c.body), { maxBody: 7500000 });
+  route('POST', '/v1/orgs/:org/files', c => uploadFile(c.user, c.p.org, c.body), { maxBody: 21000000 });
   route('GET', '/v1/files/:id', c => fileOut(fileFor(c.user, c.p.id), true));
+  route('GET', '/v1/files/:id/view', c => viewFile(c.user, c.p.id));
   route('GET', '/v1/files/:id/download', c => downloadFile(c.user, c.p.id, c.res), { raw: true });
   route('POST', '/v1/files/:id/delete', c => deleteFile(c.user, c.p.id));
   route('POST', '/v1/files/:id/lesson', c => lessonFromFile(c.user, c.p.id, c.body));
@@ -669,9 +679,20 @@ function createApp(options = {}) {
   const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html', '/lobby': 'lobby.html', '/dashboard': 'dashboard.html' };
   async function readBody(req, maxBody = 300000) {
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) fail(415, 'Send application/json.');
-    const chunks = []; let size = 0;
-    for await (const chunk of req) { size += chunk.length; if (size > maxBody) fail(413, 'Request too large.'); chunks.push(chunk); }
-    let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { fail(400, 'Invalid JSON.'); }
+    // An oversized body is refused as soon as the limit is passed, but the rest is still read and thrown
+    // away so the client receives the answer instead of a broken connection. A sender that keeps going
+    // far beyond the limit is cut off.
+    const raw = await new Promise((resolve, reject) => {
+      const chunks = []; let size = 0, over = false;
+      req.on('data', chunk => {
+        size += chunk.length;
+        if (over) { if (size > maxBody + 64 * 1024 * 1024) req.destroy(); return; }
+        if (size > maxBody) { over = true; chunks.length = 0; reject(new HttpError(413, 'Request too large.')); } else chunks.push(chunk);
+      });
+      req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
+      req.on('error', reject);
+    });
+    let body; try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch { fail(400, 'Invalid JSON.'); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Invalid JSON.');
     return body;
   }
@@ -681,7 +702,7 @@ function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ready: true, service: 'clarenza-hosted', version: 1 });
       if (req.method === 'GET' && pages[url.pathname]) {
         const page = fs.readFileSync(path.join(__dirname, 'public', pages[url.pathname]));
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
         return res.end(page);
       }
       for (const r of routes) {
@@ -702,6 +723,7 @@ function createApp(options = {}) {
     } catch (e) {
       if (res.headersSent) return res.end();
       if (!(e instanceof HttpError) && !e.status) console.error('Unhandled error on', req.method, url.pathname, '-', e.message);
+      if (e.status === 413) res.setHeader('Connection', 'close'); // do not reuse a connection whose request was cut short
       send(res, e.status || 500, { error: e.status ? e.message : 'Server error.' });
     }
   });

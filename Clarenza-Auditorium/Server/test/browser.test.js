@@ -151,7 +151,7 @@ test('real browser: teacher/student journey, privacy, resume and recovery', { sk
     await teacher.wait('!document.getElementById("draftBox").hidden');
   });
   assert.deepEqual(teacher.errors, []); assert.deepEqual(student.errors, []);
-  assert.equal(teacher.requests.length, 1, 'only the deliberately invalid build should fail');
+  assert.equal(teacher.requests.length, 1, 'only the deliberately invalid build should fail: ' + JSON.stringify(teacher.requests));
   assert.equal(teacher.requests[0].status, 400); assert.ok(teacher.requests[0].url.endsWith('/jobs'));
   assert.deepEqual(student.requests, []);
 });

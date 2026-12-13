@@ -3,6 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const { start, lesson } = require('./helpers');
 const { browser } = require('./browser-driver');
+const { pdf, PAGE1, xlsx, b64 } = require('./fixtures');
 const password = 'isolated-test-password';
 
 test('real browser: teacher dashboard analytics, invitations and files', { skip: !process.env.CLARENZA_BROWSER, timeout: 120000 }, async t => {
@@ -73,11 +74,32 @@ test('real browser: teacher dashboard analytics, invitations and files', { skip:
 
   // Files: upload, see it listed, build a draft from it, download is offered, delete needs two presses.
   await p.click('#nav [data-view=files]'); await p.wait("!document.getElementById('view-files').hidden");
-  await p.eval("upload([new File(['Series circuits\\n\\nIn a series circuit the same current flows through every component.\\n\\nAdding a lamp in series makes each lamp dimmer.'], 'Series circuits.txt'), new File(['%PDF-1.7'], 'scan.pdf')]).then(() => 1)");
+  await p.eval("upload([new File(['Series circuits\\n\\nIn a series circuit the same current flows through every component.\\n\\nAdding a lamp in series makes each lamp dimmer.'], 'Series circuits.txt'), new File(['x'], 'deck.key')]).then(() => 1)");
   await p.wait("document.querySelectorAll('#uploads li').length === 2 && !document.getElementById('uploads').innerText.includes('Uploading')");
-  assert.match(await text(p, 'uploads'), /scan\.pdf Upload a \.txt, \.md, \.pptx or \.docx file/);
+  assert.match(await text(p, 'uploads'), /deck\.key Export this from Keynote as PDF or as an Office file/);
   assert.match(await text(p, 'file-rows'), /Series circuits\.txt TXT/i);
-  await p.button('#file-rows', 'Open'); await p.wait("!document.getElementById('drawer').hidden");
+  // The viewer: a text file through the View button, then a PDF and a workbook uploaded through the API.
+  await p.eval("window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); 1");
+  await p.button('#file-rows', 'View'); await p.wait("!document.getElementById('viewer').hidden && document.querySelector('#viewer-body pre')");
+  assert.match(await text(p, 'viewer-body'), /same current flows/); assert.equal(await text(p, 'viewer-kind'), 'TEXT FILE');
+  await p.click('#viewer-close'); assert.equal(await p.eval("document.getElementById('viewer').hidden"), true);
+  const up = async (name, bytes) => (await s.api.post('/v1/orgs/' + a.org + '/files', { name, data: b64(bytes) }, teacher.token)).body;
+  const handout = await up('handout.pdf', pdf([PAGE1])), marks = await up('marks.xlsx', xlsx());
+  await p.eval('openViewer(' + JSON.stringify(handout.id) + ', "handout.pdf").then(() => 1)');
+  await p.wait("document.querySelector('#viewer-body iframe')");
+  assert.match(await p.eval("document.querySelector('#viewer-body iframe').src"), /^blob:http:\/\/127\.0\.0\.1/);
+  assert.equal(await text(p, 'viewer-kind'), 'PDF, 1 PAGE');
+  await p.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1"); assert.equal(await p.eval("document.getElementById('viewer').hidden"), true, 'Escape closes the viewer');
+  await p.eval('openViewer(' + JSON.stringify(marks.id) + ', "marks.xlsx").then(() => 1)');
+  await p.wait("document.querySelector('#viewer-body table.grid')");
+  assert.deepEqual(await p.eval("[...document.querySelectorAll('#viewer-tabs button')].map(b => b.textContent)"), ['Grades & marks', 'Empty']);
+  assert.match(await text(p, 'viewer-body'), /A B C D E F G H 1 Student Quiz 1 Joined 2 3 Ada <L> 0\.3 TRUE 2026-12-13/);
+  await p.button('#viewer-tabs', 'Empty'); assert.match(await text(p, 'viewer-body'), /This sheet is empty/);
+  await p.click('#viewer-close');
+  assert.equal(await p.eval('JSON.stringify(window.__csp)'), '[]', 'nothing was blocked by the page security policy');
+  for (const f of [handout, marks]) await s.api.post('/v1/files/' + f.id + '/delete', {}, teacher.token);
+  await p.click('#nav [data-view=files]'); await p.wait("document.querySelectorAll('#file-rows tr').length === 1");
+  await p.button('#file-rows', 'Details'); await p.wait("!document.getElementById('drawer').hidden");
   assert.match(await text(p, 'drawer-preview'), /same current flows/);
   await shot(p, 'dashboard-files.png');
   await p.click('#build'); await p.wait("document.getElementById('build-status').textContent.startsWith('Draft saved')");

@@ -24,7 +24,8 @@ Then open one of the two views:
   shared questions, and read insights per lesson.
 - **Teacher dashboard**, http://127.0.0.1:8787/dashboard — analytics (active learners, completion, quiz results, 14-day
   activity, a row per published lesson), invitations (bulk create with labels, join links, status, revoke) and a file
-  library (upload .txt, .md, .pptx, .docx; preview the text that was read; build an unpublished lesson draft from a file).
+  library: upload PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), CSV and text files, open any of them in a
+  viewer, and build an unpublished lesson draft from a file that has readable text.
   Its layout follows the FoKalView / SagittaIQ admin workspace.
 - **Lobby**, http://127.0.0.1:8787/lobby — the class schedule board (Open / Soon / Sign-ups), seat sign-ups, a form for
   teachers to schedule and open classes, and a guide desk with fixed help text (labelled automated, not a person).
@@ -90,8 +91,15 @@ No video is stored.
   from a file is unpublished until a teacher reviews and publishes it.
 - Analytics are counts: no usernames, no private study lessons, no private questions, no notes. In a very small
   class a count can still point at one person, so treat the dashboard as staff-only.
-- Uploads are parsed with a built-in reader: Office files are unzipped with size limits, encrypted or oversized
-  archives are refused, and nothing in a file is executed.
+- Uploads are parsed with built-in readers (`extract.js`, `pdf.js`): Office files are unzipped with size limits,
+  encrypted or oversized archives are refused, and nothing in a file is executed. Word, PowerPoint and Excel files
+  are shown as their content (headings, paragraphs, tables, slide text, cell values), not as a pixel copy: fonts,
+  pictures, charts and layout are not reproduced. A PDF is shown by the browser's own viewer from the original
+  bytes, in a frame the page's security policy limits to `blob:` URLs.
+- PDF text is read for lessons on a best-effort basis. Scans, protected PDFs and fonts without a Unicode map give
+  no text; the file is still stored and viewable, is marked unreadable, and cannot start a lesson.
+- Not supported: the older binary Office formats (.doc, .xls, .ppt) and Apple Pages, Numbers and Keynote files.
+  Uploading one returns a message saying what to export instead.
 - Only the host controls a session. An ended session cannot be changed.
 - A question is private unless its author sets `shared: true`. Private questions are never
   broadcast, never in a recording and never in insights.
@@ -125,7 +133,8 @@ All bodies are JSON. All routes except register, login, `/health` and the two pa
 | `GET /v1/orgs/:org/invites` | Teacher: invites they created; owner: all. Status `pending`, `used`, `revoked`, `expired`. Never returns codes |
 | `POST /v1/invites/:id/revoke` | Creator or owner, before the invite is used |
 | `GET /v1/orgs/:org/analytics?tz=` | Teacher or owner: totals, 14 days of activity (`tz` = viewer's UTC offset in minutes), one row per published lesson |
-| `GET /v1/orgs/:org/files`, `POST` same | Teacher or owner. Upload `{name, data}` with `data` base64, up to 5 MB; 200 MB per organization |
+| `GET /v1/orgs/:org/files`, `POST` same | Teacher or owner. Upload `{name, data}` with `data` base64, up to 15 MB; 500 MB per organization |
+| `GET /v1/files/:id/view` | What the viewer draws: Word blocks, slides with speaker notes, sheets (first 500 rows, 50 columns), or page count for a PDF |
 | `GET /v1/files/:id`, `GET /v1/files/:id/download`, `POST /v1/files/:id/delete` | Metadata with a text preview; the original bytes; delete by uploader or owner |
 | `POST /v1/files/:id/lesson` | `{topic?, level, minutes, language?}` queues a lesson job from the file's text; poll `GET /v1/jobs/:id` |
 | `GET /v1/orgs/:org/schedule` | The board: upcoming and live classes with `status` (`open`, `soon`, `sign-ups`), `seatsLeft`, `signedUp` |
@@ -174,7 +183,13 @@ Dashboard, tested on 2026-12-13: 4 API tests (text extraction from real .pptx an
 a refused decompression bomb, upload limits, staff-only access, cross-organization `404`s, invite labels, listing
 and revoking, analytics totals and day buckets, no leaked names or private content) and 1 real-browser test
 (`Server/test/dashboard.browser.test.js`). Not verified: real teachers' files (complex decks may read poorly),
-PDF (not supported), the dashboard on a phone or with a screen reader, and analytics at scale.
+the dashboard on a phone or with a screen reader, and analytics at scale.
+
+File viewer, tested on 2026-12-13: 4 more API tests in `Server/test/files.test.js` using PDFs, workbooks and Office
+files built in the test, and viewer steps in the browser test (text, PDF in a frame, workbook tabs, no security
+policy violations). Checked by hand against files made by other software: ReportLab, LibreOffice and Chrome PDFs
+(text matched `pdftotext`), python-docx, python-pptx and LibreOffice-saved workbooks. Not verified: files saved by
+Microsoft Office itself, right-to-left or East Asian text, very large PDFs, and PDF viewing in Safari or Firefox.
 
 Not verified in that original API-only run (see the Stage 1 report for subsequent browser checks):
 

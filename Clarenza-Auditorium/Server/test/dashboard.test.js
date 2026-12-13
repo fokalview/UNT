@@ -1,36 +1,19 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
-const zlib = require('node:zlib');
 const { start, lesson } = require('./helpers');
 const { extract, toPassages } = require('../extract');
 
-// A small ZIP writer so the tests can build real .pptx and .docx files.
-function zip(entries, { store = false, encrypted = false } = {}) {
-  const locals = [], central = []; let offset = 0;
-  for (const [name, content] of entries) {
-    const raw = Buffer.from(content), data = store ? raw : zlib.deflateRawSync(raw), n = Buffer.from(name);
-    const head = Buffer.alloc(30); head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(encrypted ? 1 : 0, 6); head.writeUInt16LE(store ? 0 : 8, 8);
-    head.writeUInt32LE(zlib.crc32(raw), 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(raw.length, 22); head.writeUInt16LE(n.length, 26);
-    const dir = Buffer.alloc(46); dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(20, 4); dir.writeUInt16LE(20, 6); dir.writeUInt16LE(encrypted ? 1 : 0, 8); dir.writeUInt16LE(store ? 0 : 8, 10);
-    dir.writeUInt32LE(zlib.crc32(raw), 16); dir.writeUInt32LE(data.length, 20); dir.writeUInt32LE(raw.length, 24); dir.writeUInt16LE(n.length, 28); dir.writeUInt32LE(offset, 42);
-    locals.push(head, n, data); central.push(dir, n); offset += 30 + n.length + data.length;
-  }
-  const dirBytes = Buffer.concat(central), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(dirBytes.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, dirBytes, end]);
-}
-const slide = (...lines) => '<p:sld xmlns:a="x">' + lines.map(l => '<a:p><a:r><a:t>' + l + '</a:t></a:r></a:p>').join('') + '</p:sld>';
-const pptx = () => zip([['[Content_Types].xml', '<Types/>'], ['ppt/slides/slide10.xml', slide('Tenth slide')], ['ppt/slides/slide2.xml', slide('Ohm&apos;s law', 'V = I &#215; R &amp; more')], ['ppt/slides/slide1.xml', slide('Circuits', 'A closed switch completes a circuit.')], ['ppt/notesSlides/notesSlide1.xml', slide('SPEAKER NOTE')]]);
-const docx = () => zip([['word/document.xml', '<w:document><w:body><w:p><w:r><w:t>First paragraph.</w:t></w:r></w:p><w:p><w:pPr/></w:p><w:p><w:r><w:t xml:space="preserve">Second </w:t></w:r><w:r><w:tab/><w:t>paragraph &lt;here&gt;.</w:t></w:r></w:p></w:body></w:document>']]);
-const b64 = b => Buffer.from(b).toString('base64');
+const { zip, slide, pptx, docx, b64 } = require('./fixtures');
 
 test('extraction: text, slides in order, Word paragraphs, limits and rejects', () => {
   assert.equal(extract('notes.TXT', Buffer.from('\uFEFFLine one.\r\n\r\nLine two.')).text, 'Line one.\n\nLine two.');
   assert.equal(extract('deck.pptx', pptx()).text, 'Circuits\nA closed switch completes a circuit.\n\nOhm\'s law\nV = I × R & more\n\nTenth slide');
   assert.equal(extract('deck.pptx', zip([['ppt/slides/slide1.xml', slide('Stored')]], { store: true })).text, 'Stored');
   assert.equal(extract('essay.docx', docx()).text, 'First paragraph.\n\nSecond paragraph <here>.');
-  assert.throws(() => extract('scan.pdf', Buffer.from('%PDF-1.7')), /export it to Word/);
-  assert.throws(() => extract('noext', Buffer.from('x')), /Upload a/);
+  assert.throws(() => extract('fake.pdf', Buffer.from('not a pdf')), /not a valid PDF/);
+  assert.throws(() => extract('old.doc', Buffer.from('x')), /older Office format.*\.docx/);
+  assert.throws(() => extract('deck.key', Buffer.from('x')), /Keynote/);
+  assert.throws(() => extract('noext', Buffer.from('x')), /Upload a PDF/);
   assert.throws(() => extract('fake.pptx', Buffer.from('this is not a zip archive at all')), /not a valid Office/);
   assert.throws(() => extract('empty.pptx', zip([['docProps/app.xml', '<x/>']])), /No slides/);
   assert.throws(() => extract('locked.docx', zip([['word/document.xml', 'x']], { encrypted: true })), /Password-protected/);
@@ -58,9 +41,10 @@ test('teaching files: upload, list, preview, download, lesson draft, delete, pri
   assert.equal((await s.api.post(F, { name: 'x.txt', data: b64('hello') })).status, 401);
   assert.equal((await s.api.post(F, { name: 'x.txt', data: 'not base64 !!' }, teacher.token)).status, 400);
   assert.equal((await s.api.post(F, { name: 'x.txt', data: '' }, teacher.token)).status, 400);
-  assert.equal((await s.api.post(F, { name: 'x.pdf', data: b64('%PDF') }, teacher.token)).status, 400);
+  assert.equal((await s.api.post(F, { name: 'x.pdf', data: b64('GIF89a') }, teacher.token)).status, 400, 'a .pdf that is not a PDF');
+  assert.equal((await s.api.post(F, { name: 'x.exe', data: b64('MZ') }, teacher.token)).status, 400);
   assert.equal((await s.api.post(F, { name: 'x.txt', data: b64('   ') }, teacher.token)).status, 400, 'no readable text');
-  assert.equal((await s.api.post(F, { name: 'big.txt', data: b64(Buffer.alloc(5 * 1024 * 1024 + 1, 97)) }, teacher.token)).status, 413);
+  assert.equal((await s.api.post(F, { name: 'big.txt', data: b64(Buffer.alloc(15 * 1024 * 1024 + 1, 97)) }, teacher.token)).status, 413);
   // The 300 kB cap still protects every other route.
   assert.equal((await s.api.post('/v1/orgs/' + a.org + '/invites', { role: 'student', label: 'x'.repeat(400000) }, teacher.token)).status, 413);
 
@@ -101,7 +85,7 @@ test('teaching files: upload, list, preview, download, lesson draft, delete, pri
   assert.equal((await s.api.post('/v1/files/' + deck.id + '/delete', {}, teacher.token)).status, 200);
   assert.equal((await s.api.post('/v1/files/' + essay.id + '/delete', {}, a.token)).status, 200);
   assert.equal((await s.api.get('/v1/files/' + deck.id, teacher.token)).status, 404);
-  assert.deepEqual((await s.api.get(F, teacher.token)).body, { items: [], usedBytes: 0, limitBytes: 200 * 1024 * 1024 });
+  assert.deepEqual((await s.api.get(F, teacher.token)).body, { items: [], usedBytes: 0, limitBytes: 500 * 1024 * 1024 });
 });
 
 test('invitations: labels, listing, revoking, and who sees what', async t => {

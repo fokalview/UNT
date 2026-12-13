@@ -247,6 +247,7 @@ async function generate() {
     if (j.state === 'failed') throw new Error('The draft could not be built: ' + j.error);
     if (j.state === 'ready') { draft = j.document; break; }
     await new Promise(r => setTimeout(r, 1000));
+    if (current !== context || request !== generation) return; // signed out or switched while waiting: do not poll with another account
   }
   if (!draft) throw new Error('The draft is taking too long. Try again with less text.');
   renderDraft();
