@@ -16,7 +16,12 @@ async function browser(executable) {
   }
   const port = fs.readFileSync(portFile, 'utf8').split('\n')[0], sockets = [];
   async function page(url) {
-    const target = await (await fetch('http://127.0.0.1:' + port + '/json/new?' + encodeURIComponent(url), { method: 'PUT' })).json();
+    // Chrome closes idle DevTools connections; a reused one fails once, so opening a tab is retried.
+    let target;
+    for (let attempt = 0; ; attempt++) {
+      try { target = await (await fetch('http://127.0.0.1:' + port + '/json/new?' + encodeURIComponent(url), { method: 'PUT', headers: { Connection: 'close' } })).json(); break; }
+      catch (e) { if (attempt >= 3) throw e; await new Promise(r => setTimeout(r, 200)); }
+    }
     const ws = new WebSocket(target.webSocketDebuggerUrl); sockets.push(ws);
     await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
     let next = 0; const pending = new Map(), errors = [], requests = [];
