@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 const accounts = require('./accounts');
+const { createVoice, neuralConfig } = require('./voice');
 const string = {type:'string'};
 const strings = {type:'array',items:string};
 const object = properties => ({type:'object', properties, required:Object.keys(properties), additionalProperties:false});
@@ -36,19 +37,27 @@ async function generate(schema,name,instructions,input) {
  if(!text) throw new Error('No lesson text returned. The request may have been refused.');
  return JSON.parse(text);
 }
+// The original local synthesis: Windows System.Speech through speech.ps1.
+async function windowsSpeech(text,rate) {
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'clarenza-'));
+ try {
+  const input=path.join(dir,'text.txt'), output=path.join(dir,'voice.wav');
+  await fs.writeFile(input,text,'utf8');
+  await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'speech.ps1'),'-InputPath',input,'-OutputPath',output,'-Rate',String(rate)],{timeout:60000,windowsHide:true});
+  return await fs.readFile(output);
+ } finally { await fs.rm(dir,{recursive:true,force:true}); }
+}
+let speak=null;
+const voice=()=>speak||(speak=createVoice({windows:process.platform==='win32'?windowsSpeech:null}));
+const setVoice=fn=>{speak=fn;}; // tests replace the voice; nothing else should
 async function dispatch(route, body) {
- if(route==='/health') return {ready:true,serviceVersion:4,accountsReady:true,aiReady:!!(process.env.OPENAI_API_KEY&&process.env.OPENAI_MODEL),speechReady:process.platform==='win32'};
+ if(route==='/health') return {ready:true,serviceVersion:4,accountsReady:true,aiReady:!!(process.env.OPENAI_API_KEY&&process.env.OPENAI_MODEL),speechReady:process.platform==='win32'||!!neuralConfig(),speechProvider:neuralConfig()?'neural':'windows'};
  if(route==='/speech') {
   const rate=body.rate===undefined?0:body.rate;
   if(!Number.isInteger(rate)||rate < -2||rate > 2)throw new Error('Speech rate must be an integer from -2 to 2.');
   if(typeof body.text!=='string'||!body.text.trim()||body.text.length>5000) throw new Error('Speech text must contain 1–5000 characters.');
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'clarenza-'));
-  try {
-   const input=path.join(dir,'text.txt'), output=path.join(dir,'voice.wav');
-   await fs.writeFile(input,body.text,'utf8');
-   await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'speech.ps1'),'-InputPath',input,'-OutputPath',output,'-Rate',String(rate)],{timeout:60000,windowsHide:true});
-   return {wav:(await fs.readFile(output)).toString('base64')};
-  } finally { await fs.rm(dir,{recursive:true,force:true}); }
+  const spoken=await voice()(body.text,rate);
+  return {wav:spoken.wav.toString('base64'),provider:spoken.provider,voice:spoken.voice,fallback:!!spoken.fallback};
  }
  if(route!=='/lesson'&&route!=='/ask') throw new Error('Unknown route.');
  if(!Array.isArray(body.sources)||body.sources.length<1||body.sources.length>100||body.sources.some(s=>typeof s!=='string')||body.sources.join('').length>50000) throw new Error('Provide 1–100 source passages, up to 50,000 characters.');
@@ -94,5 +103,5 @@ function createServer() {
  });
 }
 if(require.main===module) createServer().listen(47831,'127.0.0.1',()=>console.log('Clarenza local service ready on port 47831. AI '+(process.env.OPENAI_API_KEY&&process.env.OPENAI_MODEL?'configured':'not configured')+'.'));
-module.exports={validateLesson,validateSources,dispatch,createServer,requestClass};
+module.exports={validateLesson,validateSources,dispatch,createServer,requestClass,setVoice};
 

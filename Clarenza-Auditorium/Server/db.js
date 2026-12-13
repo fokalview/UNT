@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS build_events (
   org_id TEXT NOT NULL, family_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL,
   actor_id TEXT NOT NULL, type TEXT NOT NULL, lesson_id TEXT NOT NULL, summary TEXT NOT NULL,
   PRIMARY KEY (family_id, seq));
+CREATE TABLE IF NOT EXISTS schedule_slots (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), lesson_id TEXT NOT NULL REFERENCES lessons(id),
+  host_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, room TEXT NOT NULL,
+  starts_at INTEGER NOT NULL, capacity INTEGER NOT NULL, session_id TEXT REFERENCES sessions(id),
+  cancelled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS schedule_org ON schedule_slots(org_id, starts_at);
+CREATE TABLE IF NOT EXISTS schedule_signups (
+  slot_id TEXT NOT NULL REFERENCES schedule_slots(id), user_id TEXT NOT NULL REFERENCES users(id),
+  at INTEGER NOT NULL, PRIMARY KEY (slot_id, user_id));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
   kind TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued','running','ready','failed')),

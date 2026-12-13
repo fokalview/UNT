@@ -1,73 +1,56 @@
 # Clarenza
 
-> **Status, November 2026.** The working project is in [`Clarenza-Auditorium/`](Clarenza-Auditorium/): a Windows **desktop** pilot
-> (Unity 2020.1) with a local service, plus a hosted multi-user backend in [`Clarenza-Auditorium/Server/`](Clarenza-Auditorium/Server/README.md).
-> It does not run in a headset yet. The text below this note is the original 2025 concept description and is kept for history.
->
-> The tracked source covers the project's own scripts, services and settings. The scenes depend on third-party
-> Asset Store packs that are not tracked as source here; the full project archive is `Clarenza-Unity-Project.zip`.
+Clarenza is an immersive classroom by U-Now Technology: a teacher multiplier where students attend
+teacher-approved lessons or request private AI classes, ask for help in private, practise, and keep
+their work. VR is the intended experience. It does not run in a headset yet.
 
-# UNT
-# Clarenza VR Classroom
+## What is in this repository
 
-Clarenza is an early-stage Unity-based prototype for a VR-powered classroom environment. The goal is to create an immersive educational experience that redefines how students and teachers engage with content in a virtual space. This demo showcases the foundation of a scalable, accessible virtual classroom system.
+| Path | What it is | State |
+| --- | --- | --- |
+| [`Clarenza-Auditorium/`](Clarenza-Auditorium/README.md) | The Unity project (2020.1.0f1): auditorium, professor, Crystal Codex book, lessons, quizzes, circuit lab | Windows desktop pilot |
+| [`Clarenza-Auditorium/Service/`](Clarenza-Auditorium/Service) | Local service the desktop app talks to: accounts, lesson generation, narration | Working, tested |
+| [`Clarenza-Auditorium/Server/`](Clarenza-Auditorium/Server/README.md) | Hosted multi-user backend: organizations, lessons, live classes, recordings, class schedule, and the web lobby, teacher and student pages | Working, tested; Unity is not connected to it yet |
+| [`Clarenza-Auditorium/PRODUCT-BRIEF.md`](Clarenza-Auditorium/PRODUCT-BRIEF.md) | Product decision, ordered work and acceptance gates | Current |
+| [`Clarenza-Auditorium/REALISM-BUILD-PLAN.md`](Clarenza-Auditorium/REALISM-BUILD-PLAN.md) | Staged plan for the room, voice, professor and students | Voice service done; Unity stages not started |
+| `Clarenza-Unity-Project.zip`, loose files in the root | Archive of the original 2025 Unity project and its asset-pack files | Legacy; see the note below |
 
----
+## Run it
 
-## 🛠 Features
-
-* VR-Ready Unity Scene (built in Unity 2022.3 LTS)
-* 3D classroom layout for K–12 and college-level presentations
-* Modular prefabs for desks, boards, and AV equipment
-* Placeholder support for PowerPoint and YouTube content
-
----
-
-## 📁 Project Structure
+Hosted server and web pages (Node.js 22.5 or newer, no install step):
 
 ```
-Clarenza/
-├── Assets/
-│   ├── Scenes/
-│   │   └── Classroom.unity         # Main classroom scene
-│   ├── Scripts/                    # Future scripts for interaction
-│   ├── Prefabs/                    # Modular classroom assets
-│   └── Resources/                  # Textures, materials, 3D objects
-└── ProjectSettings/               # Unity project settings
+node Clarenza-Auditorium/Server/server.js
 ```
 
----
+Then open http://127.0.0.1:8787/lobby (class schedule and guide desk), `/teacher` or `/student`.
 
-## 🚀 Getting Started
+Tests:
 
-1. Clone or download this repo
-2. Open with Unity Hub (2022.3 or newer)
-3. Load `Classroom.unity` scene
-4. (Optional) Attach XR plugin if testing in VR
+```
+node --test Clarenza-Auditorium/Server/test/*.test.js
+node Clarenza-Auditorium/Service/test.js
+node Clarenza-Auditorium/Service/voice.test.js
+```
 
----
+The desktop app needs Unity 2020.1.0f1 on Windows and the third-party asset packs named in
+[`Clarenza-Auditorium/README.md`](Clarenza-Auditorium/README.md).
 
-## 🎓 Future Plans
+## Not done
 
-* Add YouTube/Office integrations
-* Implement AI classroom assistant (via GPT API)
-* Add LMS connectivity and user auth
-* Support multiplayer classroom mode with voice/chat
+- Headset VR and AR. The project has no XR packages and has only been run on a Windows desktop.
+- The Unity app still talks to the local service, not the hosted server.
+- Live AI lesson generation and the natural narration voice have not been run against a real provider.
+- No teacher or student has used it. No learning result is claimed.
 
----
+## Third-party assets
 
-## 📄 Business Vision
+The scenes depend on Unity Asset Store packs (University Classroom, a suited character pack, a
+motion-capture library and others). Their licences do not normally allow redistribution. They are
+not tracked as source under `Clarenza-Auditorium/`, but the root of this repository still holds
+files from the original upload and a full project archive. Review those licences before this
+repository stays public.
 
-Clarenza is part of U-Now Technology’s larger vision to:
+## Contact
 
-* Provide an alternative to traditional K–12 and college learning
-* Combine therapy, tutoring, and course delivery in one immersive app
-* Make virtual learning accessible for all — especially underserved communities
-
----
-
-## 📫 Contact
-
-Created by Mikal H. W. Brown
-Email: [unowtechnology@gmail.com](mailto:unowtechnology@gmail.com)
-Website: [https://fokalview.com](https://fokalview.com)
+Mikal H. W. Brown, U-Now Technology · unowtechnology@gmail.com

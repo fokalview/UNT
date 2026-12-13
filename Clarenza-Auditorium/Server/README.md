@@ -22,6 +22,8 @@ Then open one of the two views:
 - **Teacher view**, http://127.0.0.1:8787/teacher — create an organization, invite teachers and students,
   build a lesson from pasted source text, review and publish it, start and control a live class, answer
   shared questions, and read insights per lesson.
+- **Lobby**, http://127.0.0.1:8787/lobby — the class schedule board (Open / Soon / Sign-ups), seat sign-ups, a form for
+  teachers to schedule and open classes, and a guide desk with fixed help text (labelled automated, not a person).
 - **Student view**, http://127.0.0.1:8787/student — join with an invite, follow a live class, replay a
   recording at your own speed, study a published lesson at your own pace, take the practice quiz, ask
   private or shared questions. Progress is saved to the account.
@@ -77,6 +79,9 @@ No video is stored.
 - Student study-party invite codes do not grant teachers or owners access to another learner's
   private study lesson, even if they previously participated as a student. Student-to-student
   invitations retain their existing behavior.
+- The schedule board shows seat counts to every member and names of those signed up only to the class host
+  and the organization owner. Only the host can open a scheduled class. Ended, cancelled and stale slots
+  (not opened within two hours of their start) leave the board.
 - Only the host controls a session. An ended session cannot be changed.
 - A question is private unless its author sets `shared: true`. Private questions are never
   broadcast, never in a recording and never in insights.
@@ -107,6 +112,12 @@ All bodies are JSON. All routes except register, login, `/health` and the two pa
 | `POST /v1/lessons/:id/attempts` | `{question, selected}`; the server marks it. First attempt counts |
 | `POST /v1/orgs/:org/sessions` | `{lessonId, visibility: org|invite, title?}`. `invite` returns a `joinCode` |
 | `GET /v1/orgs/:org/sessions?state=live|ended` | Sessions you may see |
+| `GET /v1/orgs/:org/schedule` | The board: upcoming and live classes with `status` (`open`, `soon`, `sign-ups`), `seatsLeft`, `signedUp` |
+| `POST /v1/orgs/:org/schedule` | Teacher or owner: `{lessonId, room, startsAt (ms), capacity?, title?}`; published lessons only |
+| `POST /v1/schedule/:id/signup`, `POST /v1/schedule/:id/withdraw` | Hold or release a seat |
+| `GET /v1/schedule/:id/signups` | Host or owner: who signed up |
+| `POST /v1/schedule/:id/open` | Host: starts the live class for this slot and returns `{slot, session}` |
+| `POST /v1/schedule/:id/cancel` | Host or owner, before the class is opened |
 | `POST /v1/sessions/:id/join` (`{code}` for invite-only), `POST /v1/sessions/:id/leave` | Presence |
 | `POST /v1/sessions/:id/control` | Host: `{action: play|pause|goto|end, section?}` |
 | `GET /v1/sessions/:id/events` | Server-Sent Events: `snapshot`, then events; send `Last-Event-ID` to resume |
@@ -136,6 +147,12 @@ its own temporary database and a real HTTP server:
 
 Each of five deliberately broken rules (host check, lesson privacy, membership check, private
 question broadcast, resume) made a test fail, so the tests do detect those faults.
+
+Schedule and lobby, tested on 2026-12-13 with Node v22.23.5 on Linux and headless Chrome: 2 API tests
+(roles, statuses over time, capacity, idempotent sign-up, withdrawal, host-only opening, cancelling,
+cross-organization `404`s) and 1 real-browser test (`Server/test/lobby.browser.test.js`: a student signs
+up, a teacher schedules through the form and opens the class, a live session exists, no page errors).
+The whole suite is now 12 tests. Not verified: the lobby on a phone, with a screen reader, or under load.
 
 Not verified in that original API-only run (see the Stage 1 report for subsequent browser checks):
 

@@ -265,6 +265,83 @@ function createApp(options = {}) {
     const rows = all('SELECT s.* FROM sessions s WHERE s.org_id = ? AND s.state = ? AND (s.visibility = ? OR s.host_id = ? OR EXISTS (SELECT 1 FROM session_members m WHERE m.session_id = s.id AND m.user_id = ?)) ORDER BY s.started_at DESC LIMIT 200', orgId, state, 'org', user.id, user.id);
     return { items: rows.filter(s => staffMayReadSession(user, s)).map(sessionOut) };
   }
+  // ---------- schedule (the lobby board) ----------
+  // A slot is a planned class: a published lesson, a room name, a start time and a seat limit.
+  // The board shows each slot as "open" (its class is live), "soon" (starts within 30 minutes
+  // or is late) or "sign-ups". Learners see seat counts, never who else signed up.
+  const SOON_MS = 30 * 60000, STALE_MS = 2 * 3600000;
+  function slotFor(user, slotId) {
+    const slot = one('SELECT * FROM schedule_slots WHERE id = ?', String(slotId));
+    if (!slot || !one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', slot.org_id, user.id)) fail(404, 'Not found.');
+    return slot;
+  }
+  function slotOut(slot, user) {
+    const session = slot.session_id ? one('SELECT state FROM sessions WHERE id = ?', slot.session_id) : null;
+    const taken = one('SELECT COUNT(*) AS n FROM schedule_signups WHERE slot_id = ?', slot.id).n;
+    const status = slot.cancelled ? 'cancelled' : session ? (session.state === 'live' ? 'open' : 'ended') : slot.starts_at - now() <= SOON_MS ? 'soon' : 'sign-ups';
+    return { id: slot.id, orgId: slot.org_id, lessonId: slot.lesson_id, hostId: slot.host_id, title: slot.title, room: slot.room, startsAt: slot.starts_at,
+      capacity: slot.capacity, seatsLeft: Math.max(0, slot.capacity - taken), status, sessionId: status === 'open' ? slot.session_id : '',
+      signedUp: !!one('SELECT 1 AS x FROM schedule_signups WHERE slot_id = ? AND user_id = ?', slot.id, user.id) };
+  }
+  function createSlot(user, orgId, body) {
+    if (!canTeach(roleIn(user, orgId))) fail(403, 'Only teachers can schedule a class.');
+    const lesson = readableLesson(user, body.lessonId);
+    if (lesson.org_id !== orgId) fail(404, 'Not found.');
+    if (lesson.scope !== 'published') fail(400, 'Only a published lesson can be scheduled.');
+    const room = text(body.room, 1, 40, 'Room');
+    const title = body.title === undefined ? lesson.title : text(body.title, 1, 120, 'Title');
+    if (!Number.isInteger(body.startsAt) || body.startsAt < now() - 60000 || body.startsAt > now() + 180 * 86400000) fail(400, 'Start time must be within the next 180 days.');
+    const capacity = body.capacity === undefined ? 30 : int(body.capacity, 1, 500, 'capacity');
+    const id = newId();
+    run('INSERT INTO schedule_slots (id, org_id, lesson_id, host_id, title, room, starts_at, capacity, created_at) VALUES (?,?,?,?,?,?,?,?,?)', id, orgId, lesson.id, user.id, title, room, body.startsAt, capacity, now());
+    return slotOut(one('SELECT * FROM schedule_slots WHERE id = ?', id), user);
+  }
+  function listSchedule(user, orgId) {
+    roleIn(user, orgId);
+    const rows = all('SELECT * FROM schedule_slots WHERE org_id = ? AND cancelled = 0 AND starts_at > ? ORDER BY starts_at LIMIT 200', orgId, now() - STALE_MS - 86400000);
+    // Ended classes leave the board; so do slots nobody opened within two hours of their start.
+    return { now: now(), items: rows.map(r => slotOut(r, user)).filter(o => o.status === 'open' || (o.status !== 'ended' && o.startsAt > now() - STALE_MS)) };
+  }
+  function signUp(user, slotId, join) {
+    const slot = slotFor(user, slotId);
+    return tx(() => {
+      const out = slotOut(slot, user);
+      if (!join) { run('DELETE FROM schedule_signups WHERE slot_id = ? AND user_id = ?', slot.id, user.id); return slotOut(slot, user); }
+      if (out.status === 'cancelled' || out.status === 'ended') fail(409, 'This class is no longer on the schedule.');
+      if (!out.signedUp) {
+        if (out.seatsLeft < 1) fail(409, 'This class is full.');
+        run('INSERT INTO schedule_signups (slot_id, user_id, at) VALUES (?,?,?)', slot.id, user.id, now());
+      }
+      return slotOut(slot, user);
+    });
+  }
+  // The host, or the organization owner, manages a slot.
+  function manageSlot(user, slotId) {
+    const slot = slotFor(user, slotId), role = roleIn(user, slot.org_id);
+    if (slot.host_id !== user.id && role !== 'owner') fail(403, 'Only the host can manage this class.');
+    return slot;
+  }
+  function slotSignups(user, slotId) {
+    const slot = manageSlot(user, slotId);
+    return { items: all('SELECT u.id, u.username, g.at FROM schedule_signups g JOIN users u ON u.id = g.user_id WHERE g.slot_id = ? ORDER BY g.at', slot.id) };
+  }
+  function cancelSlot(user, slotId) {
+    const slot = manageSlot(user, slotId);
+    if (slot.session_id) fail(409, 'This class has already been opened.');
+    run('UPDATE schedule_slots SET cancelled = 1 WHERE id = ?', slot.id);
+    return slotOut(one('SELECT * FROM schedule_slots WHERE id = ?', slot.id), user);
+  }
+  // Opening a slot starts its live class. Only the host does this, because the host controls it.
+  function openSlot(user, slotId) {
+    const slot = slotFor(user, slotId);
+    if (slot.host_id !== user.id) fail(403, 'Only the host can open this class.');
+    if (slot.cancelled) fail(409, 'This class was cancelled.');
+    if (slot.session_id) fail(409, 'This class has already been opened.');
+    const session = createSession(user, slot.org_id, { lessonId: slot.lesson_id, visibility: 'org', title: slot.title });
+    run('UPDATE schedule_slots SET session_id = ? WHERE id = ?', session.id, slot.id);
+    return { slot: slotOut(one('SELECT * FROM schedule_slots WHERE id = ?', slot.id), user), session };
+  }
+
   function joinSession(user, sessionId, body) {
     const s = one('SELECT * FROM sessions WHERE id = ?', String(sessionId));
     if (!s || !one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', s.org_id, user.id)) fail(404, 'Not found.');
@@ -427,6 +504,13 @@ function createApp(options = {}) {
   route('POST', '/v1/lessons/:id/attempts', c => attempt(c.user, c.p.id, c.body));
   route('POST', '/v1/orgs/:org/sessions', c => createSession(c.user, c.p.org, c.body));
   route('GET', '/v1/orgs/:org/sessions', c => listSessions(c.user, c.p.org, c.query));
+  route('GET', '/v1/orgs/:org/schedule', c => listSchedule(c.user, c.p.org));
+  route('POST', '/v1/orgs/:org/schedule', c => createSlot(c.user, c.p.org, c.body));
+  route('POST', '/v1/schedule/:id/signup', c => signUp(c.user, c.p.id, true));
+  route('POST', '/v1/schedule/:id/withdraw', c => signUp(c.user, c.p.id, false));
+  route('GET', '/v1/schedule/:id/signups', c => slotSignups(c.user, c.p.id));
+  route('POST', '/v1/schedule/:id/open', c => openSlot(c.user, c.p.id));
+  route('POST', '/v1/schedule/:id/cancel', c => cancelSlot(c.user, c.p.id));
   route('POST', '/v1/sessions/:id/join', c => joinSession(c.user, c.p.id, c.body));
   route('POST', '/v1/sessions/:id/leave', c => leaveSession(c.user, c.p.id));
   route('POST', '/v1/sessions/:id/control', c => control(c.user, c.p.id, c.body));
@@ -439,8 +523,8 @@ function createApp(options = {}) {
   route('POST', '/v1/orgs/:org/jobs', c => createJob(c.user, c.p.org, c.body));
   route('GET', '/v1/jobs/:id', c => getJob(c.user, c.p.id));
 
-  // Student view (/student, also / and /watch) and teacher view (/teacher).
-  const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html' };
+  // Student view (/student, also / and /watch), teacher view (/teacher) and the lobby board (/lobby).
+  const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html', '/lobby': 'lobby.html' };
   async function readBody(req) {
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) fail(415, 'Send application/json.');
     const chunks = []; let size = 0;
