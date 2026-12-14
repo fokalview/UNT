@@ -14,11 +14,14 @@ namespace Clareza
         public PostProcessResources resources;
         public const string Key = "Clareza.Visual";
         public static int Level = 2;
+        public static bool Clean; // true hides the interface so a capture shows only the room
+        static VisualQuality current;
+        public static void Set(int level) { Level = Mathf.Clamp(level, 0, 2); if (current != null) current.Apply(); }
         Camera wired; PostProcessVolume volume; PostProcessLayer layer;
 
         void Awake()
         {
-            Level = Mathf.Clamp(PlayerPrefs.GetInt(Key, 2), 0, 2);
+            current = this; Level = Mathf.Clamp(PlayerPrefs.GetInt(Key, 2), 0, 2);
             gameObject.layer = 1; // TransparentFX: used only to address this volume
             volume = gameObject.AddComponent<PostProcessVolume>();
             volume.isGlobal = true; volume.priority = 1;
@@ -35,6 +38,7 @@ namespace Clareza
             if (layer == null) { layer = cam.gameObject.AddComponent<PostProcessLayer>(); layer.Init(resources); }
             layer.volumeTrigger = cam.transform; layer.volumeLayer = 1 << 1;
             Apply();
+            Debug.Log("VISUAL_QUALITY level=" + Level + " hdr=" + cam.allowHDR + " colorSpace=" + QualitySettings.activeColorSpace + " profile=" + (volume.sharedProfile != null ? volume.sharedProfile.name : "none") + " effects=" + (volume.sharedProfile != null ? volume.sharedProfile.settings.Count : 0));
         }
 
         void Apply()

@@ -36,6 +36,19 @@ namespace Clareza
             probe.transform.position = new Vector3(room.center.x, boardCenter.y + 1f, room.center.z);
             probe.size = room.size + Vector3.one; probe.boxProjection = true; probe.resolution = 256; probe.hdr = true;
 
+            // The board must stay readable: a matte surface with no mirror-like glare from the lights or the reflection capture.
+            var board = Object.FindObjectsOfType<Renderer>().First(r => r.name == "Blackboard");
+            const string boardPath = "Assets/Clareza/BoardSurface.mat";
+            AssetDatabase.DeleteAsset(boardPath);
+            var matte = new Material(board.sharedMaterial);
+            if (matte.HasProperty("_Glossiness")) matte.SetFloat("_Glossiness", 0.08f);
+            if (matte.HasProperty("_SpecularHighlights")) matte.SetFloat("_SpecularHighlights", 0f);
+            if (matte.HasProperty("_GlossyReflections")) matte.SetFloat("_GlossyReflections", 0f);
+            matte.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); matte.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+            AssetDatabase.CreateAsset(matte, boardPath);
+            Debug.Log("REALISM_BOARD shader=" + board.sharedMaterial.shader.name + " materials=" + board.sharedMaterials.Length);
+            var mats = board.sharedMaterials; mats[0] = matte; board.sharedMaterials = mats;
+
             QualitySettings.shadows = ShadowQuality.All;
             QualitySettings.shadowResolution = ShadowResolution.VeryHigh;
             QualitySettings.shadowProjection = ShadowProjection.CloseFit;

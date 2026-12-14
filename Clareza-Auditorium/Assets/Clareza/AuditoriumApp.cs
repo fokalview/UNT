@@ -213,7 +213,7 @@ namespace Clareza {
    heading.normal.textColor=new Color(.82f,.94f,1);text.normal.textColor=new Color(.9f,.95f,.98f);muted.normal.textColor=new Color(.62f,.77f,.84f);
   }
   bool Btn(string s){return GUILayout.Button(s,button,GUILayout.MinHeight(40));}
-  void OnGUI(){Styles();float scale=Mathf.Min(Screen.width/1440f,Screen.height/900f);GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(scale,scale,1));float w=Screen.width/scale,h=Screen.height/scale;
+  void OnGUI(){if(VisualQuality.Clean)return;Styles();float scale=Mathf.Min(Screen.width/1440f,Screen.height/900f);GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(scale,scale,1));float w=Screen.width/scale,h=Screen.height/scale;
    if(account==null&&!IsSmoke){LoginUI();return;}
    if(screen=="lobby")GUI.DrawTexture(new Rect(0,0,w,h),homeBackground);
    if(screen=="class"&&mode==1){GUI.color=new Color(0,0,0,.72f);GUI.DrawTexture(new Rect(0,0,w*.19f,h),Texture2D.whiteTexture);GUI.DrawTexture(new Rect(w*.81f,0,w*.19f,h),Texture2D.whiteTexture);GUI.DrawTexture(new Rect(0,0,w,h*.16f),Texture2D.whiteTexture);GUI.color=Color.white;}
@@ -421,6 +421,11 @@ namespace Clareza {
    }
    Preview();Enter();status="Original auditorium • local desktop pilot";yield return new WaitForSeconds(2);
    ScreenCapture.CaptureScreenshot(Path.Combine(dir,"auditorium.png"));yield return new WaitForSeconds(1);
+   // The room alone, without the interface, at each visual quality level and from the back row.
+   int savedLevel=VisualQuality.Level;VisualQuality.Clean=true;
+   for(int q=0;q<3;q++){VisualQuality.Set(q);yield return new WaitForSeconds(.7f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"look-"+q+".png"));yield return new WaitForSeconds(.4f);}
+   Seat(2);yield return new WaitForSeconds(.7f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"look-back.png"));yield return new WaitForSeconds(.4f);
+   VisualQuality.Set(savedLevel);VisualQuality.Clean=false;
    Seat(0);teacherMotion.Present();yield return new WaitForSeconds(.5f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-tap.png"));yield return new WaitForSeconds(.9f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-present.png"));yield return new WaitForSeconds(1.6f);
    if(teacherMotion.IsPresenting)throw new Exception("Teacher gesture did not settle");
    ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-rest.png"));yield return new WaitForSeconds(.5f);
