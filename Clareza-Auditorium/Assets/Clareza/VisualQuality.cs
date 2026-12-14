@@ -49,6 +49,16 @@ namespace Clareza
                 layer.enabled = Level > 0;
                 layer.antialiasingMode = Level == 2 ? PostProcessLayer.Antialiasing.SubpixelMorphologicalAntialiasing : PostProcessLayer.Antialiasing.None;
             }
+            Report();
+        }
+
+        // One line in the player log describing what is actually switched on.
+        void Report()
+        {
+            var text = "VISUAL_STATE level=" + Level + " layer=" + (layer == null ? "none" : layer.enabled.ToString()) + " volume=" + (volume != null && volume.enabled) + " resources=" + (resources != null) + " uber=" + (resources != null && resources.shaders != null && resources.shaders.uber != null);
+            if (layer != null) { var found = new System.Collections.Generic.List<PostProcessVolume>(); PostProcessManager.instance.GetActiveVolumes(layer, found); text += " activeVolumes=" + found.Count + " cameraLayerMask=" + layer.volumeLayer.value + " volumeObjectLayer=" + gameObject.layer; }
+            if (volume != null && volume.sharedProfile != null) foreach (var s in volume.sharedProfile.settings) text += " " + (s == null ? "null-setting" : s.GetType().Name + ":" + s.enabled.value + "/" + s.active);
+            Debug.Log(text);
         }
     }
 }
