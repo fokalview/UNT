@@ -71,7 +71,9 @@ function createApp(options = {}) {
     if (!m) fail(404, 'Not found.');
     return m.role;
   }
-  const canTeach = role => role === 'owner' || role === 'teacher';
+  // Ranks, highest first: owner, enforcer (the observer and enforcer), teacher, student. Enforcers can do everything teachers can.
+  const canTeach = role => role === 'owner' || role === 'enforcer' || role === 'teacher';
+  let mod = null; // the moderation module, wired in below; joining and starting classes ask it whether someone is suspended
 
   function register(body, req) {
     limit('register:' + (req.socket.remoteAddress || ''), 30, 3600000);
@@ -112,8 +114,8 @@ function createApp(options = {}) {
   }
   function createInvite(user, orgId, body) {
     const role = roleIn(user, orgId);
-    if (!['teacher', 'student'].includes(body.role)) fail(400, 'Invite role must be teacher or student.');
-    if (role === 'student' || (role === 'teacher' && body.role !== 'student')) fail(403, 'You cannot create this invite.');
+    if (!['enforcer', 'teacher', 'student'].includes(body.role)) fail(400, 'Invite role must be enforcer, teacher or student.');
+    if (role === 'student' || (role === 'teacher' && body.role !== 'student') || (body.role === 'enforcer' && role !== 'owner')) fail(403, 'You cannot create this invite.');
     const hours = Number.isInteger(body.hours) ? body.hours : 72;
     if (hours < 1 || hours > 720) fail(400, 'Invite lifetime must be 1–720 hours.');
     const code = crypto.randomBytes(9).toString('base64url');
@@ -245,7 +247,7 @@ function createApp(options = {}) {
     return { s, isHost, joined };
   }
   function sessionOut(s) {
-    return { id: s.id, orgId: s.org_id, lessonId: s.lesson_id, hostId: s.host_id, title: s.title, state: s.state, visibility: s.visibility, section: s.section, playing: !!s.playing, startedAt: s.started_at, endedAt: s.ended_at || 0, board: boardOut(s) };
+    return { id: s.id, orgId: s.org_id, lessonId: s.lesson_id, hostId: s.host_id, title: s.title, state: s.state, visibility: s.visibility, mode: s.mode || 'class', partyId: s.party_id || undefined, capacity: s.capacity || undefined, section: s.section, playing: !!s.playing, startedAt: s.started_at, endedAt: s.ended_at || 0, board: boardOut(s) };
   }
   // Append one event. Callers hold a transaction, so seq is gap-free and ordered per session.
   function appendEvent(s, actorId, type, payload) {
@@ -262,12 +264,15 @@ function createApp(options = {}) {
   const writeEvent = (res, e) => res.write('id: ' + e.seq + '\nevent: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n');
   const eventRow = r => ({ seq: r.seq, at: r.at_ms, actor: r.actor_id, type: r.type, payload: JSON.parse(r.payload) });
 
-  function createSession(user, orgId, body) {
+  // instance: { mode: 'alone' | 'party' | 'open', partyId, capacity } when a student starts their own copy of a lesson (social.js).
+  function createSession(user, orgId, body, instance = null) {
     const role = roleIn(user, orgId);
+    mod.assertFree(user, orgId);
     const lesson = readableLesson(user, body.lessonId);
     if (lesson.org_id !== orgId) fail(404, 'Not found.');
-    const visibility = body.visibility === 'invite' ? 'invite' : 'org';
-    if (visibility === 'org') {
+    const visibility = instance ? (instance.mode === 'open' ? 'org' : 'invite') : body.visibility === 'invite' ? 'invite' : 'org';
+    if (instance && instance.mode === 'open' && lesson.scope !== 'published') fail(400, 'Only a published lesson can be taken with the general audience.');
+    if (visibility === 'org' && !instance) {
       if (!canTeach(role)) fail(403, 'Only teachers can open a class to the organization. Start an invite-only study party instead.');
       if (lesson.scope !== 'published') fail(400, 'Only a published lesson can be opened to the organization.');
     }
@@ -277,6 +282,7 @@ function createApp(options = {}) {
     tx(() => {
       run('INSERT INTO sessions (id, org_id, lesson_id, host_id, title, state, visibility, join_code_hash, started_at) VALUES (?,?,?,?,?,?,?,?,?)', id, orgId, lesson.id, user.id, title, 'live', visibility, code ? sha(code) : null, now());
       run('INSERT INTO session_members (session_id, user_id, joined_at) VALUES (?,?,?)', id, user.id, now());
+      if (instance) run('UPDATE sessions SET mode = ?, party_id = ?, capacity = ?, playing = ? WHERE id = ?', instance.mode, instance.partyId || null, instance.capacity || null, instance.mode === 'open' ? 1 : 0, id);
       appendEvent(one('SELECT * FROM sessions WHERE id = ?', id), user.id, 'started', { lessonId: lesson.id, section: 0 });
     });
     return { ...sessionOut(one('SELECT * FROM sessions WHERE id = ?', id)), joinCode: code || undefined };
@@ -368,16 +374,23 @@ function createApp(options = {}) {
     const s = one('SELECT * FROM sessions WHERE id = ?', String(sessionId));
     if (!s || !one('SELECT 1 AS x FROM memberships WHERE org_id = ? AND user_id = ?', s.org_id, user.id)) fail(404, 'Not found.');
     if (!staffMayReadSession(user, s)) fail(404, 'Not found.');
+    mod.assertFree(user, s.org_id);
     const existing = one('SELECT * FROM session_members WHERE session_id = ? AND user_id = ?', s.id, user.id);
-    if (s.visibility === 'invite' && !existing && s.host_id !== user.id) {
+    const myRole = one('SELECT role FROM memberships WHERE org_id = ? AND user_id = ?', s.org_id, user.id).role;
+    const observer = myRole === 'owner' || myRole === 'enforcer'; // the observer and enforcer may look in on any class, and everyone is told
+    const inParty = s.party_id && one("SELECT 1 AS x FROM party_members WHERE party_id = ? AND user_id = ? AND state = 'member'", s.party_id, user.id);
+    if (s.mode === 'party' && !inParty && !observer && s.host_id !== user.id) fail(404, 'Not found.'); // a party's class is for the party
+    if (s.mode === 'open' && s.capacity && !existing && !observer && one('SELECT COUNT(*) AS n FROM session_members WHERE session_id = ? AND left_at IS NULL', s.id).n >= s.capacity) fail(409, 'This class is full.');
+    if (s.visibility === 'invite' && !existing && s.host_id !== user.id && !inParty && !observer) {
       limit('join:' + user.id, 20, 60000);
       if (typeof body.code !== 'string' || sha(body.code) !== s.join_code_hash) fail(404, 'Not found.');
     }
     if (s.state !== 'live') fail(409, 'This class has ended. Open its recording instead.');
     let event = null;
     tx(() => {
-      if (!existing) { run('INSERT INTO session_members (session_id, user_id, joined_at) VALUES (?,?,?)', s.id, user.id, now()); event = appendEvent(s, user.id, 'joined', { username: user.username }); }
-      else if (existing.left_at) { run('UPDATE session_members SET left_at = NULL WHERE session_id = ? AND user_id = ?', s.id, user.id); event = appendEvent(s, user.id, 'joined', { username: user.username }); }
+      const who = observer && s.host_id !== user.id ? { username: user.username, observer: true } : { username: user.username };
+      if (!existing) { run('INSERT INTO session_members (session_id, user_id, joined_at) VALUES (?,?,?)', s.id, user.id, now()); event = appendEvent(s, user.id, 'joined', who); }
+      else if (existing.left_at) { run('UPDATE session_members SET left_at = NULL WHERE session_id = ? AND user_id = ?', s.id, user.id); event = appendEvent(s, user.id, 'joined', who); }
     });
     if (event) publish(s.id, [event]);
     return sessionOut(one('SELECT * FROM sessions WHERE id = ?', s.id));
@@ -385,13 +398,23 @@ function createApp(options = {}) {
   function leaveSession(user, sessionId) {
     const { s, joined } = sessionFor(user, sessionId);
     if (!joined || s.state !== 'live') return { ok: true };
-    const event = tx(() => { run('UPDATE session_members SET left_at = ? WHERE session_id = ? AND user_id = ?', now(), s.id, user.id); return appendEvent(s, user.id, 'left', { username: user.username }); });
-    publish(s.id, [event]);
+    let end = false;
+    const events = tx(() => {
+      run('UPDATE session_members SET left_at = ? WHERE session_id = ? AND user_id = ?', now(), s.id, user.id);
+      const out = [appendEvent(s, user.id, 'left', { username: user.username })];
+      // A student's own copy of a lesson closes when the last person leaves it. A teacher's class stays until the teacher ends it.
+      if (s.mode && s.mode !== 'class' && !one('SELECT 1 AS x FROM session_members WHERE session_id = ? AND left_at IS NULL', s.id)) {
+        run('UPDATE sessions SET state = ?, playing = 0, ended_at = ? WHERE id = ?', 'ended', now(), s.id); out.push(appendEvent(s, user.id, 'ended', {})); end = true;
+      }
+      return out;
+    });
+    publish(s.id, events, end);
     return { ok: true };
   }
   function control(user, sessionId, body) {
     const { s, isHost } = sessionFor(user, sessionId);
-    if (!isHost) fail(403, 'Only the host controls the class.');
+    if (s.mode === 'open') { if (!canTeach(roleIn(user, s.org_id))) fail(403, 'A class with the general audience runs on its own.'); } // staff may step in
+    else if (!isHost) fail(403, 'Only the host controls the class.');
     if (s.state !== 'live') fail(409, 'This class has ended.');
     const sections = JSON.parse(one('SELECT document FROM lessons WHERE id = ?', s.lesson_id).document).sections.length;
     let event = null, end = false;
@@ -748,7 +771,8 @@ function createApp(options = {}) {
   route('POST', '/v1/files/:id/lesson', c => lessonFromFile(c.user, c.p.id, c.body));
   route('POST', '/v1/orgs/:org/jobs', c => createJob(c.user, c.p.org, c.body));
   route('GET', '/v1/jobs/:id', c => getJob(c.user, c.p.id));
-  require('./social')({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, hallCapacity: options.hallCapacity });
+  mod = require('./moderation')({ one, all, run, tx, newId, fail, now, limit, roleIn, route, appendEvent, publish, monitorKey: options.monitorKey || process.env.CLAREZA_MONITOR_KEY || '' });
+  require('./social')({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, createSession, readableLesson, mod, hallCapacity: options.hallCapacity, openSeats: options.openSeats });
 
   // Student view (/student, also / and /watch), teacher view (/teacher) and the lobby board (/lobby).
   const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html', '/lobby': 'lobby.html', '/dashboard': 'dashboard.html' };

@@ -14,7 +14,16 @@ const CIRCLES = { 'lounge-left': 4, 'lounge-right': 4 }; // seating groups in th
 const FRESH_MS = 90000;                                   // a person is "in the hall" while their client keeps checking in
 const PARTY_MAX = 8;
 
-module.exports = function social({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, hallCapacity = 24 }) {
+// Class instances: any number of copies of a published lesson can run at once. A student takes one alone (a private copy),
+// with their party (a copy only party members can enter), or with the general audience (shared copies of up to 30 people by default
+// that fill one at a time and run on their own). A teacher's own class is separate and works as before.
+//
+// Voice: the server never carries audio. It passes connection messages between two people only while at least one of them
+// may hear the other, and tells each client whom it may send its microphone to. Observers (owner and enforcers) hear
+// everyone in their hall instance, circles included, and everyone there is told an observer is present.
+const SIGNAL_MAX = 20000;
+
+module.exports = function social({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, createSession, readableLesson, mod, hallCapacity = 24, openSeats: OPEN_SEATS = 30 }) {
   const pair = (a, b) => (a < b ? [a, b] : [b, a]);
   const blocked = (a, b) => !!one('SELECT 1 AS x FROM blocks WHERE (user_id = ? AND blocked_id = ?) OR (user_id = ? AND blocked_id = ?)', a, b, b, a);
   const friends = (a, b) => { const [x, y] = pair(a, b); return !!one("SELECT 1 AS x FROM friendships WHERE user_a = ? AND user_b = ? AND state = 'accepted'", x, y); };
@@ -28,11 +37,11 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   }
 
   // ---------- where someone is ----------
-  const liveClass = id => one("SELECT s.id, s.title, s.org_id, s.visibility FROM session_members m JOIN sessions s ON s.id = m.session_id WHERE m.user_id = ? AND m.left_at IS NULL AND s.state = 'live' ORDER BY m.joined_at DESC", id);
+  const liveClass = id => one("SELECT s.id, s.title, s.org_id, s.visibility, s.mode FROM session_members m JOIN sessions s ON s.id = m.session_id WHERE m.user_id = ? AND m.left_at IS NULL AND s.state = 'live' ORDER BY m.joined_at DESC", id);
   const inHall = id => { const h = one('SELECT * FROM hall_presence WHERE user_id = ?', id); return h && now() - h.seen_at <= FRESH_MS ? h : null; };
   function whereIs(id) {
     const h = inHall(id); if (h) return { place: 'hall', orgId: h.org_id, instance: h.instance, inCircle: !!h.circle };
-    const c = liveClass(id); if (c) return { place: 'class', orgId: c.org_id, sessionId: c.id, title: c.title, open: c.visibility === 'org' };
+    const c = liveClass(id); if (c) return { place: 'class', orgId: c.org_id, sessionId: c.id, title: c.title, open: c.visibility === 'org', mode: c.mode || 'class' };
     return { place: 'offline' };
   }
 
@@ -95,7 +104,8 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     const members = all("SELECT u.id, u.username, m.state FROM party_members m JOIN users u ON u.id = m.user_id WHERE m.party_id = ? ORDER BY m.state DESC, u.username", p.id);
     return { id: p.id, orgId: p.org_id, leaderId: p.leader_id, gatherInstance: p.gather_instance,
       members: members.filter(m => m.state === 'member').map(m => ({ id: m.id, username: m.username, leader: m.id === p.leader_id, where: whereIs(m.id) })),
-      invited: members.filter(m => m.state === 'invited').map(m => ({ id: m.id, username: m.username })) };
+      invited: members.filter(m => m.state === 'invited').map(m => ({ id: m.id, username: m.username })),
+      classes: all("SELECT s.id, s.title, s.lesson_id, (SELECT COUNT(*) FROM session_members m WHERE m.session_id = s.id AND m.left_at IS NULL) AS present FROM sessions s WHERE s.party_id = ? AND s.state = 'live'", p.id).map(c => ({ sessionId: c.id, title: c.title, lessonId: c.lesson_id, present: c.present })) };
   }
   function createParty(user, body) {
     roleIn(user, String(body.orgId));
@@ -171,13 +181,22 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     for (let i = 1; ; i++) if (roomIn(i)) return i; // the first hall with room; a new one opens when all are full
   }
   function enterHall(user, orgId, body) {
-    roleIn(user, orgId);
-    const instance = chooseInstance(user, orgId, body.follow);
-    run('INSERT INTO hall_presence (user_id, org_id, instance, circle, seen_at) VALUES (?,?,?,NULL,?) ON CONFLICT(user_id) DO UPDATE SET org_id = excluded.org_id, instance = excluded.instance, circle = NULL, seen_at = excluded.seen_at', user.id, orgId, instance, now());
+    const role = roleIn(user, orgId); mod.assertFree(user, orgId);
+    const observe = body.observe === true;
+    if (observe && mod.rank(role) < mod.rank('enforcer')) fail(403, 'Only the owner and enforcers can observe.');
+    const instance = observe && Number.isInteger(body.instance) && body.instance > 0 ? body.instance : chooseInstance(user, orgId, body.follow);
+    run('INSERT INTO hall_presence (user_id, org_id, instance, circle, seen_at, observer) VALUES (?,?,?,NULL,?,?) ON CONFLICT(user_id) DO UPDATE SET org_id = excluded.org_id, instance = excluded.instance, circle = NULL, seen_at = excluded.seen_at, observer = excluded.observer', user.id, orgId, instance, now(), observe ? 1 : 0);
     return hallState(user, orgId);
+  }
+  // The hall instances that have people in them, for staff choosing where to observe.
+  function instances(user, orgId) {
+    if (mod.rank(roleIn(user, orgId)) < mod.rank('teacher')) fail(403, 'This list is for staff.');
+    return { items: all('SELECT instance, COUNT(*) AS people, SUM(observer) AS observers FROM hall_presence WHERE org_id = ? AND seen_at >= ? GROUP BY instance ORDER BY instance', orgId, now() - FRESH_MS) };
   }
   // Who each person can hear. This is the privacy rule the voice service must follow.
   function hears(me, other, open) {
+    if (me.observer) return 'clear';                       // an observer hears everyone in the instance
+    if (other.observer) return me.circle ? 'none' : 'clear'; // and is heard like anyone standing on the open floor
     if (blocked(me.user_id, other.user_id)) return 'none';
     if (me.circle || other.circle) return me.circle && me.circle === other.circle ? 'clear' : 'none'; // a circle is private both ways
     if (open) return 'clear';
@@ -186,17 +205,20 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   }
   function hallState(user, orgId) {
     roleIn(user, orgId);
+    if (mod.banned(user.id, orgId)) { run('DELETE FROM hall_presence WHERE user_id = ?', user.id); mod.assertFree(user, orgId); }
     const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
     run('UPDATE hall_presence SET seen_at = ? WHERE user_id = ?', now(), user.id);
-    const { openTalk } = settings(orgId); const people = occupants(orgId, me.instance).filter(p => !blocked(user.id, p.user_id));
+    // Blocking hides people from each other, but never hides an observer: students always know when one is present.
+    const { openTalk } = settings(orgId); const people = occupants(orgId, me.instance).filter(p => p.observer || me.observer || !blocked(user.id, p.user_id));
     const party = partyOf(user.id);
-    return { instance: me.instance, capacity: hallCapacity, openTalk, circle: me.circle,
+    return { instance: me.instance, capacity: hallCapacity, openTalk, circle: me.circle, observer: !!me.observer, observed: people.some(p => p.observer && p.user_id !== user.id),
       gather: party && party.gather_instance && party.gather_instance !== me.instance && party.leader_id !== user.id ? { instance: party.gather_instance } : null,
-      people: people.filter(p => p.user_id !== user.id).map(p => ({ id: p.user_id, username: p.username, circle: p.circle, friend: friends(user.id, p.user_id), hear: hears(me, p, openTalk) })),
+      people: people.filter(p => p.user_id !== user.id).map(p => ({ id: p.user_id, username: p.username, circle: p.circle, observer: !!p.observer, friend: friends(user.id, p.user_id), hear: hears(me, p, openTalk), heardBy: hears(p, me, openTalk) })),
       circles: Object.entries(CIRCLES).map(([id, seats]) => ({ id, seats, taken: people.filter(p => p.circle === id).length })) };
   }
   function sit(user, orgId, body) {
-    roleIn(user, orgId); const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
+    roleIn(user, orgId); mod.assertFree(user, orgId); const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
+    if (me.observer) fail(409, 'Observers stay on the open floor.');
     const circle = body.circle == null ? null : String(body.circle);
     if (circle !== null) {
       if (!Object.prototype.hasOwnProperty.call(CIRCLES, circle)) fail(400, 'There is no seating group by that name.');
@@ -208,7 +230,56 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     run('UPDATE hall_presence SET circle = ?, seen_at = ? WHERE user_id = ?', circle, now(), user.id);
     return hallState(user, orgId);
   }
-  function leaveHall(user) { run('DELETE FROM hall_presence WHERE user_id = ?', user.id); return { left: true }; }
+  function leaveHall(user) { run('DELETE FROM hall_presence WHERE user_id = ?', user.id); mail.delete(user.id); return { left: true }; }
+
+  // ---------- voice connection messages ----------
+  const mail = new Map(); // user id -> messages waiting to be collected; kept in memory, lost on restart, which only means reconnecting
+  function signal(user, orgId, body) {
+    limit('signal:' + user.id, 600, 60000);
+    roleIn(user, orgId); mod.assertFree(user, orgId);
+    const me = inHall(user.id), other = inHall(String(body.to));
+    if (!me || me.org_id !== orgId || !other || other.org_id !== orgId || other.instance !== me.instance || other.user_id === user.id) fail(409, 'They are not in your hall.');
+    if (!['offer', 'answer', 'ice', 'bye'].includes(body.kind)) fail(400, 'Kind must be offer, answer, ice or bye.');
+    const data = body.data === undefined ? null : body.data;
+    if (JSON.stringify(data).length > SIGNAL_MAX) fail(413, 'Message too large.');
+    const open = settings(orgId).openTalk;
+    // A connection may be set up only while at least one of the two may hear the other. Hanging up is always allowed.
+    if (body.kind !== 'bye' && hears(me, other, open) === 'none' && hears(other, me, open) === 'none') fail(403, 'You cannot talk to them here.');
+    const box = mail.get(other.user_id) || []; if (box.length >= 400) box.splice(0, box.length - 399);
+    box.push({ from: user.id, kind: body.kind, data }); mail.set(other.user_id, box);
+    return { sent: true };
+  }
+  function collect(user, orgId) {
+    roleIn(user, orgId);
+    const box = mail.get(user.id) || []; mail.delete(user.id);
+    return { items: box };
+  }
+
+  // ---------- class instances ----------
+  function attend(user, orgId, lessonId, body) {
+    roleIn(user, orgId); mod.assertFree(user, orgId);
+    const lesson = readableLesson(user, String(lessonId)); if (lesson.org_id !== orgId) fail(404, 'Not found.');
+    const mode = body.mode;
+    if (!['alone', 'party', 'open'].includes(mode)) fail(400, 'Mode must be alone, party or open.');
+    let session;
+    if (mode === 'alone') session = createSession(user, orgId, { lessonId: lesson.id }, { mode: 'alone' });
+    else if (mode === 'party') {
+      const party = partyOf(user.id); if (!party || party.org_id !== orgId) fail(409, 'Start or join a party first.');
+      const running = one("SELECT id FROM sessions WHERE party_id = ? AND lesson_id = ? AND state = 'live' ORDER BY started_at", party.id, lesson.id);
+      session = running ? joinSession(user, running.id, {}) : createSession(user, orgId, { lessonId: lesson.id }, { mode: 'party', partyId: party.id });
+    } else {
+      // The first copy with a free seat; a new copy opens when every running one is full.
+      const room = all("SELECT s.id FROM sessions s WHERE s.org_id = ? AND s.lesson_id = ? AND s.mode = 'open' AND s.state = 'live' AND (SELECT COUNT(*) FROM session_members m WHERE m.session_id = s.id AND m.left_at IS NULL) < COALESCE(s.capacity, ?) ORDER BY s.started_at", orgId, lesson.id, OPEN_SEATS)[0];
+      session = room ? joinSession(user, room.id, {}) : createSession(user, orgId, { lessonId: lesson.id }, { mode: 'open', capacity: OPEN_SEATS });
+    }
+    leaveHall(user);
+    return session;
+  }
+  // How many copies of a lesson are running with the general audience, and how full they are.
+  function running(user, orgId, lessonId) {
+    roleIn(user, orgId);
+    return { items: all("SELECT s.id, s.started_at AS startedAt, COALESCE(s.capacity, ?) AS seats, (SELECT COUNT(*) FROM session_members m WHERE m.session_id = s.id AND m.left_at IS NULL) AS present FROM sessions s WHERE s.org_id = ? AND s.lesson_id = ? AND s.mode = 'open' AND s.state = 'live' ORDER BY s.started_at", OPEN_SEATS, orgId, String(lessonId)) };
+  }
   function setHall(user, orgId, body) {
     if (roleIn(user, orgId) !== 'owner') fail(403, 'Only the organization owner can change hall settings.');
     if (typeof body.openTalk !== 'boolean') fail(400, 'openTalk must be true or false.');
@@ -251,4 +322,9 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   route('POST', '/v1/orgs/:org/hall/sit', c => sit(c.user, c.p.org, c.body));
   route('POST', '/v1/orgs/:org/hall/leave', c => leaveHall(c.user));
   route('POST', '/v1/orgs/:org/hall/settings', c => setHall(c.user, c.p.org, c.body));
+  route('GET', '/v1/orgs/:org/hall/instances', c => instances(c.user, c.p.org));
+  route('POST', '/v1/orgs/:org/hall/signal', c => signal(c.user, c.p.org, c.body));
+  route('GET', '/v1/orgs/:org/hall/signals', c => collect(c.user, c.p.org));
+  route('POST', '/v1/orgs/:org/lessons/:id/attend', c => attend(c.user, c.p.org, c.p.id, c.body));
+  route('GET', '/v1/orgs/:org/lessons/:id/running', c => running(c.user, c.p.org, c.p.id));
 };

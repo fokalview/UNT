@@ -12,10 +12,10 @@ CREATE TABLE IF NOT EXISTS orgs (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS memberships (
   org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
-  role TEXT NOT NULL CHECK (role IN ('owner','teacher','student')), PRIMARY KEY (org_id, user_id));
+  role TEXT NOT NULL CHECK (role IN ('owner','enforcer','teacher','student')), PRIMARY KEY (org_id, user_id));
 CREATE TABLE IF NOT EXISTS invites (
   code_hash TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id),
-  role TEXT NOT NULL CHECK (role IN ('teacher','student')), created_by TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('enforcer','teacher','student')), created_by TEXT NOT NULL,
   expires_at INTEGER NOT NULL, used_by TEXT);
 CREATE TABLE IF NOT EXISTS lessons (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), family_id TEXT NOT NULL, parent_id TEXT,
@@ -89,6 +89,13 @@ CREATE TABLE IF NOT EXISTS parties (
 CREATE TABLE IF NOT EXISTS party_members (
   party_id TEXT NOT NULL REFERENCES parties(id), user_id TEXT NOT NULL REFERENCES users(id),
   state TEXT NOT NULL CHECK (state IN ('invited','member')), invited_by TEXT NOT NULL, PRIMARY KEY (party_id, user_id));
+CREATE TABLE IF NOT EXISTS strikes (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
+  by_id TEXT REFERENCES users(id), source TEXT NOT NULL CHECK (source IN ('staff','monitor')), reason TEXT NOT NULL,
+  created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT);
+CREATE TABLE IF NOT EXISTS bans (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
+  starts_at INTEGER NOT NULL, until INTEGER NOT NULL, reason TEXT NOT NULL, lifted_at INTEGER, lifted_by TEXT);
 CREATE TABLE IF NOT EXISTS hall_presence (
   user_id TEXT PRIMARY KEY REFERENCES users(id), org_id TEXT NOT NULL REFERENCES orgs(id), instance INTEGER NOT NULL,
   circle TEXT, seen_at INTEGER NOT NULL);
@@ -108,6 +115,21 @@ function open(file) {
   addColumns('files', [['page_state', "TEXT NOT NULL DEFAULT 'none'"], ['page_count', 'INTEGER NOT NULL DEFAULT 0'], ['page_error', 'TEXT']]);
   addColumns('sessions', [['board_file', 'TEXT'], ['board_page', 'INTEGER NOT NULL DEFAULT 1']]);
   addColumns('orgs', [['hall_open_talk', 'INTEGER NOT NULL DEFAULT 1']]);
+  addColumns('hall_presence', [['observer', 'INTEGER NOT NULL DEFAULT 0']]);
+  addColumns('sessions', [['mode', "TEXT NOT NULL DEFAULT 'class'"], ['party_id', 'TEXT'], ['capacity', 'INTEGER']]);
+  // The enforcer rank came later. SQLite cannot change a CHECK in place, so an older table is copied into a new one with the wider rule.
+  const widen = (table, from, to) => {
+    const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+    if (!row || row.sql.includes(to)) return;
+    db.exec('PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON; BEGIN');
+    try {
+      db.exec('ALTER TABLE ' + table + ' RENAME TO ' + table + '_old');
+      db.exec(row.sql.replace(from, to));
+      db.exec('INSERT INTO ' + table + ' SELECT * FROM ' + table + '_old; DROP TABLE ' + table + '_old; COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; } finally { db.exec('PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON'); }
+  };
+  widen('memberships', "('owner','teacher','student')", "('owner','enforcer','teacher','student')");
+  widen('invites', "('teacher','student')", "('enforcer','teacher','student')");
   db.exec('UPDATE invites SET id = lower(hex(randomblob(16))) WHERE id IS NULL');
   return db;
 }
