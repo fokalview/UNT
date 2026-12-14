@@ -27,8 +27,7 @@ namespace Clareza
             eye.gameObject.AddComponent<HallAmbience>(); // the room tone, beside the listener, so it is heard everywhere in the hall
             // The chatter comes from places in the room instead: under each gallery and near the desk. The stone hall adds its echo.
             HallAmbience.Spread = 0f;
-            HallMurmur.At(new Vector3(-13f, 1.6f, 2f), 11, 2.2f); HallMurmur.At(new Vector3(13f, 1.6f, -4f), 23, 2.2f); HallMurmur.At(new Vector3(4f, 1.6f, 9f), 37, 1.8f);
-            var echo = new GameObject("Hall echo").AddComponent<AudioReverbZone>(); echo.reverbPreset = AudioReverbPreset.Auditorium; echo.minDistance = 30f; echo.maxDistance = 45f;
+            HallMurmur.At(new Vector3(-13f, 1.6f, 2f), 11, 1f); HallMurmur.At(new Vector3(13f, 1.6f, -4f), 23, 1f); HallMurmur.At(new Vector3(4f, 1.6f, 9f), 37, .8f);
             eye.nearClipPlane = 0.08f; eye.farClipPlane = 200; eye.fieldOfView = 62;
             VisualQuality.Target = eye; VisualQuality.Clean = true;
             if (body != null) bodyParts = body.GetComponentsInChildren<Renderer>();
@@ -112,6 +111,12 @@ namespace Clareza
             var ears = new float[2]; yield return StartCoroutine(Ears(ears)); float facingL = ears[0], facingR = ears[1];
             Look(new Vector3(-6f, EyeHeight, 2f), new Vector3(-6f, EyeHeight, -20f)); yield return new WaitForSeconds(.6f);
             yield return StartCoroutine(Ears(ears));
+            // Distance check: walk well away from the nearest group (to the far right side of the entrance end).
+            Look(new Vector3(12f, EyeHeight, -14f), new Vector3(12f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
+            var far = new float[2]; yield return StartCoroutine(Ears(far));
+            Look(new Vector3(-11f, EyeHeight, 2f), new Vector3(-11f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
+            var close = new float[2]; yield return StartCoroutine(Ears(close));
+            Debug.Log("HALL_SOUND_DISTANCE beside-a-group=" + Mathf.Max(close[0], close[1]).ToString("0.0000") + " across-the-hall=" + Mathf.Max(far[0], far[1]).ToString("0.0000") + " (room tone alone 0.0577)");
             Debug.Log("HALL_SOUND_DIRECTION facing-desk left=" + facingL.ToString("0.0000") + " right=" + facingR.ToString("0.0000") + " turned-round left=" + ears[0].ToString("0.0000") + " right=" + ears[1].ToString("0.0000"));
             Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (white noise alone at 10% is rms 0.0577)");
             Debug.Log("HALL_PICTURES_SAVED");
