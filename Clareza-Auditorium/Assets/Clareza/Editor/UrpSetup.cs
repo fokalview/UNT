@@ -46,7 +46,8 @@ namespace Clareza
             Set(so, "m_AdditionalLightShadowsSupported", 1); Set(so, "m_MainLightShadowsSupported", 1);
             Set(so, "m_SoftShadowsSupported", 1); Set(so, "m_SoftShadowQuality", 3);
             Set(so, "m_ReflectionProbeBlending", 1); Set(so, "m_ReflectionProbeBoxProjection", 1);
-            var dist = so.FindProperty("m_ShadowDistance"); if (dist != null) dist.floatValue = 45f;
+            var dist = so.FindProperty("m_ShadowDistance"); if (dist != null) dist.floatValue = 60f;
+            Set(so, "m_ShadowCascadeCount", 4);
             so.ApplyModifiedPropertiesWithoutUndo();
             GraphicsSettings.defaultRenderPipeline = asset;
             int level = QualitySettings.GetQualityLevel();
@@ -172,11 +173,7 @@ namespace Clareza
             var shaders = near.SelectMany(r => r.sharedMaterials).Where(m => m != null).GroupBy(m => m.shader.name).Select(g => g.Key + " x" + g.Count());
             Debug.Log("REALISM_ROOM renderers=" + near.Length + " size=" + room.size + " shaders=" + string.Join("; ", shaders));
 
-            var quality = new GameObject("Clareza visual quality").AddComponent<VisualQuality>();
-            quality.full = Profile(Dir + "/RealismFull.asset", true);
-            quality.light = Profile(Dir + "/RealismLight.asset", false);
-            var data = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(Dir + "/ClarezaRenderer.asset");
-            quality.occlusion = data.rendererFeatures.FirstOrDefault();
+            AddQuality();
 
             // One reflection capture of the room, taken once when the scene starts.
             var probe = new GameObject("Clareza room reflection").AddComponent<ReflectionProbe>();
@@ -202,8 +199,20 @@ namespace Clareza
             board.sharedMaterials = mats;
         }
 
+        // The object that applies the quality levels to whichever camera the scene uses.
+        public static void AddQuality()
+        {
+            var quality = new GameObject("Clareza visual quality").AddComponent<VisualQuality>();
+            quality.full = Profile(Dir + "/RealismFull.asset", true);
+            quality.light = Profile(Dir + "/RealismLight.asset", false);
+            var data = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(Dir + "/ClarezaRenderer.asset");
+            quality.occlusion = data.rendererFeatures.FirstOrDefault();
+        }
+
         static VolumeProfile Profile(string path, bool heavy)
         {
+            var existing = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
+            if (existing != null && existing.components.Count > 0) return existing; // shared by every scene in one build
             AssetDatabase.DeleteAsset(path);
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             AssetDatabase.CreateAsset(profile, path);

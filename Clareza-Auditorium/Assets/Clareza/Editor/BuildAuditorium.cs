@@ -11,6 +11,7 @@ namespace Clareza {
   public static void Build() {
    // A fresh clone has no generated scenes: make the circuit room first, because doing so replaces the open scene.
    UrpSetup.Pipeline();
+   string hall=LobbyBuilder.Create();
    if(!File.Exists("Assets/Clareza/Scenes/Classroom.unity"))BuildMvp.CreateScene();
    var source=EditorSceneManager.OpenScene("Assets/University Classroom/Demo.unity");
    var board=UnityEngine.Object.FindObjectsOfType<Renderer>().First(r=>r.name=="Blackboard");
@@ -38,7 +39,7 @@ namespace Clareza {
    var fill=new GameObject("Clareza soft fill").AddComponent<Light>();fill.type=LightType.Directional;fill.intensity=.2f;fill.transform.rotation=Quaternion.Euler(55,-20,0);
    UrpSetup.Apply(boardCenter);
    EditorSceneManager.SaveScene(source,"Assets/Clareza/Scenes/Auditorium.unity");
-   var scenes=new[]{"Assets/Clareza/Scenes/Auditorium.unity","Assets/Clareza/Scenes/Classroom.unity"};
+   var scenes=new[]{"Assets/Clareza/Scenes/Auditorium.unity","Assets/Clareza/Scenes/Classroom.unity",hall};
    EditorBuildSettings.scenes=scenes.Select(s=>new EditorBuildSettingsScene(s,true)).ToArray();
    PlayerSettings.companyName="U-Now Technology";PlayerSettings.productName="Clareza Auditorium Pilot";
    PlayerSettings.defaultScreenWidth=1440;PlayerSettings.defaultScreenHeight=900;PlayerSettings.fullScreenMode=FullScreenMode.Windowed;PlayerSettings.resizableWindow=true;PlayerSettings.runInBackground=true;
