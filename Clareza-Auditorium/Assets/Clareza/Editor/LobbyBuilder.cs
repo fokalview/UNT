@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -9,7 +12,9 @@ namespace Clareza
     // Builds the entrance hall from measurements: a marble nave under a ribbed vault, galleries on
     // both sides behind arched windows, the guide's desk, the class schedule board and its fountain wall.
     // Everything is generated, so the hall can be re-proportioned by changing the numbers below.
-    // Surfaces are plain colours for now; scanned materials, furniture, plants and people come next.
+    // Surfaces use scanned materials and the furniture and plants are scanned models, all from Poly Haven
+    // (CC0). They are not in the repository: Tools/Get-Assets.ps1 downloads them. Without them the hall
+    // still builds, with plain colours and no furniture.
     public static class LobbyBuilder
     {
         const float Nave = 10f;    // half-width of the central nave
@@ -27,11 +32,13 @@ namespace Clareza
             if (!AssetDatabase.IsValidFolder(Dir)) AssetDatabase.CreateFolder("Assets/Clareza", "Lobby");
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             root = new GameObject("Clareza hall").transform;
-            cream = Mat("CreamMarble", new Color(.86f, .82f, .76f), 0f, .82f);
-            green = Mat("GreenMarble", new Color(.07f, .16f, .12f), 0f, .9f);
-            floorDark = Mat("FloorInlay", new Color(.10f, .14f, .12f), 0f, .88f);
+            dressed.Clear();
+            const string tex = "Assets/PolyHaven/Textures/";
+            cream = Mat("CreamMarble", new Color(.93f, .89f, .83f), 0f, .86f, tex + "marble_01", 3.2f);
+            green = Mat("GreenMarble", new Color(.13f, .30f, .22f), 0f, .92f, tex + "marble_01", 2.2f);
+            floorDark = Mat("FloorInlay", new Color(.16f, .24f, .20f), 0f, .9f, tex + "marble_01", 1.7f);
             brass = Mat("Brass", new Color(.83f, .62f, .30f), 1f, .78f);
-            plaster = Mat("Plaster", new Color(.90f, .87f, .80f), 0f, .25f);
+            plaster = Mat("Plaster", new Color(.95f, .92f, .86f), 0f, .18f, tex + "white_plaster_02", 2.5f);
             dark = Mat("BoardBlack", new Color(.03f, .03f, .035f), 0f, .35f);
             glass = Clear(Mat("Glass", new Color(.75f, .85f, .88f, .18f), 0f, .96f));
             water = Clear(Mat("Water", new Color(.80f, .90f, .92f, .45f), 0f, .97f));
@@ -39,7 +46,7 @@ namespace Clareza
             lamp = Glow(Mat("LampGlass", new Color(1f, .86f, .62f), 0f, .5f), new Color(1f, .80f, .52f) * 3.5f);
             screen = Glow(Mat("KioskScreen", new Color(.05f, .22f, .16f), 0f, .9f), new Color(.10f, .55f, .38f) * 1.2f);
 
-            Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Light();
+            Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); Light();
 
             new GameObject("Hall visitor").AddComponent<LobbyPreview>();
             UrpSetup.AddQuality();
@@ -56,11 +63,26 @@ namespace Clareza
         }
 
         // ---- surfaces ----
-        static Material Mat(string name, Color color, float metallic, float smoothness)
+        static Material Mat(string name, Color color, float metallic, float smoothness, string texture = null, float tile = 1f)
         {
             string path = Dir + "/" + name + ".mat"; AssetDatabase.DeleteAsset(path);
             var m = Lit.New(color, smoothness); m.SetFloat("_Metallic", metallic); m.SetColor("_BaseColor", color);
+            if (texture != null) Maps(m, texture + "_diff_2k.jpg", texture + "_nor_gl_2k.jpg", 1f / tile);
             AssetDatabase.CreateAsset(m, path); return m;
+        }
+        // Colour and surface-relief pictures for a material. Mesh coordinates are in metres, so scale is repeats per metre.
+        static void Maps(Material m, string colour, string relief, float scale)
+        {
+            var c = AssetDatabase.LoadAssetAtPath<Texture2D>(colour);
+            if (c == null) { Debug.LogWarning("HALL_TEXTURE missing " + colour); return; }
+            m.SetTexture("_BaseMap", c); m.SetTextureScale("_BaseMap", Vector2.one * scale);
+            var n = Relief(relief); if (n != null) { m.SetTexture("_BumpMap", n); m.EnableKeyword("_NORMALMAP"); }
+        }
+        static Texture2D Relief(string path)
+        {
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter; if (imp == null) return null;
+            if (imp.textureType != TextureImporterType.NormalMap) { imp.textureType = TextureImporterType.NormalMap; imp.SaveAndReimport(); }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
         static Material Glow(Material m, Color emission) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", emission); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive; return m; }
         static Material Clear(Material m)
@@ -73,13 +95,28 @@ namespace Clareza
         // ---- pieces ----
         static GameObject Box(string name, Vector3 center, Vector3 size, Material mat, Quaternion? turn = null, bool shadow = true)
         {
-            var g = GameObject.CreatePrimitive(PrimitiveType.Cube); g.name = name; Object.DestroyImmediate(g.GetComponent<Collider>());
-            g.transform.SetParent(root, false); g.transform.position = center; g.transform.localScale = size; if (turn.HasValue) g.transform.rotation = turn.Value;
-            var r = g.GetComponent<Renderer>(); r.sharedMaterial = mat; r.shadowCastingMode = shadow ? ShadowCastingMode.On : ShadowCastingMode.Off; g.isStatic = true; return g;
+            var g = new GameObject(name); g.transform.SetParent(root, false); g.transform.position = center; if (turn.HasValue) g.transform.rotation = turn.Value;
+            g.AddComponent<MeshFilter>().sharedMesh = BoxMesh(size, turn.HasValue ? new Vector3(center.z * 1.7f, center.x * 2.3f, center.y * 1.3f) : center);
+            var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = shadow ? ShadowCastingMode.On : ShadowCastingMode.Off; g.isStatic = true; return g;
+        }
+        // A box whose picture coordinates are in metres and follow its place in the hall, so a material keeps one
+        // scale on every piece and its pattern does not repeat from one pier to the next.
+        static Mesh BoxMesh(Vector3 s, Vector3 c)
+        {
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>(); Vector3 h = s / 2;
+            Vector3 X = Vector3.right, Y = Vector3.up, Z = Vector3.forward;
+            var faces = new[] { new[] { X, Z, Y }, new[] { -X, -Z, Y }, new[] { Y, X, Z }, new[] { -Y, -X, Z }, new[] { Z, -X, Y }, new[] { -Z, X, Y } };
+            foreach (var f in faces)
+            {
+                int i = v.Count; Vector3 o = Vector3.Scale(f[0], h), hu = Vector3.Scale(f[1], h), hw = Vector3.Scale(f[2], h);
+                foreach (var p in new[] { o - hu - hw, o - hu + hw, o + hu + hw, o + hu - hw }) { v.Add(p); uv.Add(new Vector2(Vector3.Dot(p + c, f[1]), Vector3.Dot(p + c, f[2]))); }
+                t.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
+            }
+            var m = new Mesh { name = "Box" }; m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds(); return m;
         }
         static GameObject Shape(string name, Mesh mesh, Material mat, bool shadow = true)
         {
-            var g = new GameObject(name); g.transform.SetParent(root, false); mesh.name = name; mesh.RecalculateNormals(); mesh.RecalculateBounds();
+            var g = new GameObject(name); g.transform.SetParent(root, false); mesh.name = name; mesh.RecalculateNormals(); if (mesh.uv.Length == mesh.vertexCount) mesh.RecalculateTangents(); mesh.RecalculateBounds();
             g.AddComponent<MeshFilter>().sharedMesh = mesh; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
             r.shadowCastingMode = shadow ? ShadowCastingMode.TwoSided : ShadowCastingMode.Off; g.isStatic = true; return g;
         }
@@ -132,8 +169,8 @@ namespace Clareza
         // A wall panel with an arched opening. Its visible face points toward -z before it is turned.
         static Mesh ArchPanel(float w, float h, float ow, float sill, float straight)
         {
-            float r = ow / 2; const int n = 16; var v = new List<Vector3>(); var t = new List<int>();
-            System.Action<Vector3, Vector3, Vector3, Vector3> quad = (a, b, c, d) => { int i = v.Count; v.Add(a); v.Add(b); v.Add(c); v.Add(d); t.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 }); };
+            float r = ow / 2; const int n = 16; var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>();
+            System.Action<Vector3, Vector3, Vector3, Vector3> quad = (a, b, c, d) => { int i = v.Count; foreach (var p in new[] { a, b, c, d }) { v.Add(p); uv.Add(new Vector2(p.x + w, p.y)); } t.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 }); };
             quad(new Vector3(-w / 2, 0), new Vector3(-w / 2, h), new Vector3(-r, h), new Vector3(-r, 0));
             quad(new Vector3(r, 0), new Vector3(r, h), new Vector3(w / 2, h), new Vector3(w / 2, 0));
             quad(new Vector3(-r, 0), new Vector3(-r, sill), new Vector3(r, sill), new Vector3(r, 0));
@@ -143,7 +180,7 @@ namespace Clareza
                 var p0 = new Vector3(-r * Mathf.Cos(a0), y + r * Mathf.Sin(a0)); var p1 = new Vector3(-r * Mathf.Cos(a1), y + r * Mathf.Sin(a1));
                 quad(p0, new Vector3(p0.x, h), new Vector3(p1.x, h), p1);
             }
-            var m = new Mesh(); m.SetVertices(v); m.SetTriangles(t, 0); return m;
+            var m = new Mesh(); m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); return m;
         }
 
         static void OuterWalls()
@@ -186,10 +223,10 @@ namespace Clareza
 
         static void Vault()
         {
-            const int n = 28; var v = new List<Vector3>(); var t = new List<int>();
-            for (int i = 0; i <= n; i++) { float a = Mathf.PI * i / n; v.Add(Arc(a, -Half)); v.Add(Arc(a, Half)); }
+            const int n = 28; var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>(); float run = 0;
+            for (int i = 0; i <= n; i++) { float a = Mathf.PI * i / n; if (i > 0) run += (Arc(a, 0) - Arc(Mathf.PI * (i - 1) / n, 0)).magnitude; v.Add(Arc(a, -Half)); v.Add(Arc(a, Half)); uv.Add(new Vector2(run, -Half)); uv.Add(new Vector2(run, Half)); }
             for (int i = 0; i < n; i++) { int k = i * 2; t.AddRange(new[] { k, k + 1, k + 2, k + 1, k + 3, k + 2 }); }
-            var m = new Mesh(); m.SetVertices(v); m.SetTriangles(t, 0); Shape("Vault", m, plaster);
+            var m = new Mesh(); m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); Shape("Vault", m, plaster);
             // Ribs across and along the vault give it its coffered grid.
             for (float z = -Half; z <= Half; z += 4f)
                 for (int i = 0; i < n; i++)
@@ -293,14 +330,102 @@ namespace Clareza
             }
         }
 
+        // ---- furniture and plants (Poly Haven models) ----
+        static void Furnish()
+        {
+            foreach (float side in new[] { -1f, 1f })
+            {
+                // A lounge group on each side of the nave, near the entrance.
+                var table = new Vector3(side * 6.2f, 0, -7.5f);
+                Model("coffee_table_round_01", table, 0, .42f);
+                Model("sofa_03", table + new Vector3(side * 1.9f, 0, 0), side > 0 ? 90 : -90, .82f);
+                foreach (float dz in new[] { -1.7f, 1.7f }) { var seat = table + new Vector3(side * -.5f, 0, dz); Model("modern_arm_chair_01", seat, Quaternion.LookRotation(seat - table).eulerAngles.y, .8f); }
+                // Plants at the piers and beside the fountain wall.
+                int k = 0;
+                foreach (float z in new[] { -12f, -4f, 4f, 12f }) Model(k++ % 2 == 0 ? "potted_plant_01" : "potted_plant_02", new Vector3(side * 8.7f, 0, z), z * 40f, 1.9f);
+                Model("potted_plant_04", new Vector3(side * 6.4f, 0, 14.2f), side * 30f, 2.3f);
+            }
+        }
+
+        static readonly Dictionary<string, Material> dressed = new Dictionary<string, Material>();
+        static GameObject Model(string id, Vector3 pos, float yaw, float height)
+        {
+            string dir = "Assets/PolyHaven/Models/" + id; var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "/" + id + ".fbx");
+            if (prefab == null) { Debug.LogWarning("HALL_MODEL missing " + id); return null; }
+            var holder = new GameObject(id); holder.transform.SetParent(root, false);
+            var inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab); inst.transform.SetParent(holder.transform, false);
+            var rs = inst.GetComponentsInChildren<Renderer>(); if (rs.Length == 0) return holder;
+            Dress(rs, id, dir);
+            var b = rs[0].bounds; foreach (var r in rs) b.Encapsulate(r.bounds);
+            Vector3 original = b.size;
+            holder.transform.localScale = Vector3.one * (height / Mathf.Max(.001f, b.size.y)); holder.transform.rotation = Quaternion.Euler(0, yaw, 0);
+            b = rs[0].bounds; foreach (var r in rs) b.Encapsulate(r.bounds);
+            holder.transform.position = pos - new Vector3(b.center.x, b.min.y, b.center.z);
+            foreach (var r in rs) r.gameObject.isStatic = true;
+            Debug.Log("HALL_MODEL " + id + " original=" + original + " placed=" + b.size + " materials=" + string.Join(",", rs.SelectMany(r => r.sharedMaterials).Select(m => m != null ? m.name : "none").Distinct()));
+            return holder;
+        }
+
+        // The models' own materials do not know which picture is which, so each part gets a material made here
+        // from the pictures downloaded beside the model: colour, surface relief and, for leaves, a cut-out shape.
+        static void Dress(Renderer[] renderers, string id, string dir)
+        {
+            var parts = new Dictionary<string, Dictionary<string, string>>();
+            var pattern = new Regex("^" + Regex.Escape(id) + "_(?:(.+)_)?(diff|nor_gl|alpha|opacity)_1k\\.(png|jpg|exr)$");
+            if (!Directory.Exists(dir + "/textures")) return;
+            foreach (var file in Directory.GetFiles(dir + "/textures"))
+            {
+                var m = pattern.Match(Path.GetFileName(file)); if (!m.Success) continue;
+                string part = m.Groups[1].Value; if (!parts.ContainsKey(part)) parts[part] = new Dictionary<string, string>();
+                parts[part][m.Groups[2].Value == "opacity" ? "alpha" : m.Groups[2].Value] = file.Replace('\\', '/');
+            }
+            if (parts.Count == 0) return;
+            foreach (var r in renderers)
+            {
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    string name = mats[i] != null ? mats[i].name.ToLowerInvariant() : "";
+                    string part = parts.Keys.Where(k => k.Length > 0 && name.Contains(k.ToLowerInvariant())).OrderByDescending(k => k.Length).FirstOrDefault() ?? (parts.ContainsKey("") ? "" : parts.Keys.First());
+                    string key = id + "_" + part;
+                    if (!dressed.ContainsKey(key) || dressed[key] == null)
+                    {
+                        var maps = parts[part]; var m = Lit.New(Color.white, .3f); m.SetColor("_BaseColor", Color.white);
+                        string colour = maps.ContainsKey("diff") ? maps["diff"] : null;
+                        if (colour != null && maps.ContainsKey("alpha") && !colour.EndsWith(".exr"))
+                        {
+                            var merged = CutOut(colour, maps["alpha"], Dir + "/" + key + "_cutout.png");
+                            if (merged != null) { colour = merged; m.SetFloat("_AlphaClip", 1f); m.SetFloat("_Cutoff", .4f); m.EnableKeyword("_ALPHATEST_ON"); m.SetFloat("_Cull", 0f); m.renderQueue = (int)RenderQueue.AlphaTest; m.SetOverrideTag("RenderType", "TransparentCutout"); m.doubleSidedGI = true; }
+                        }
+                        if (colour != null) m.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(colour));
+                        if (maps.ContainsKey("nor_gl")) { var n = Relief(maps["nor_gl"]); if (n != null) { m.SetTexture("_BumpMap", n); m.EnableKeyword("_NORMALMAP"); } }
+                        string path = Dir + "/" + key + ".mat"; AssetDatabase.DeleteAsset(path); AssetDatabase.CreateAsset(m, path); dressed[key] = m;
+                    }
+                    mats[i] = dressed[key];
+                }
+                r.sharedMaterials = mats;
+            }
+        }
+
+        // Puts a separate shape picture into the colour picture's transparency, which is where the shader reads it.
+        static string CutOut(string colour, string shape, string output)
+        {
+            var c = new Texture2D(2, 2); var a = new Texture2D(2, 2);
+            if (!c.LoadImage(File.ReadAllBytes(colour)) || !a.LoadImage(File.ReadAllBytes(shape)) || c.width != a.width || c.height != a.height) return null;
+            var cp = c.GetPixels32(); var ap = a.GetPixels32(); for (int i = 0; i < cp.Length; i++) cp[i].a = ap[i].r;
+            c.SetPixels32(cp); File.WriteAllBytes(output, c.EncodeToPNG()); AssetDatabase.ImportAsset(output);
+            var imp = AssetImporter.GetAtPath(output) as TextureImporter; if (imp != null && !imp.alphaIsTransparency) { imp.alphaIsTransparency = true; imp.SaveAndReimport(); }
+            Object.DestroyImmediate(c); Object.DestroyImmediate(a); return output;
+        }
+
         static void Light()
         {
             var sun = new GameObject("Hall daylight").AddComponent<Light>(); sun.transform.SetParent(root, false);
-            sun.type = LightType.Directional; sun.color = new Color(1f, .93f, .80f); sun.intensity = 4.2f; sun.shadows = LightShadows.Soft; sun.shadowStrength = .92f;
+            sun.type = LightType.Directional; sun.color = new Color(1f, .93f, .80f); sun.intensity = 3.4f; sun.shadows = LightShadows.Soft; sun.shadowStrength = .92f;
             sun.transform.rotation = Quaternion.Euler(22f, -68f, 0f); // low morning sun, so it clears the gallery and reaches the nave floor
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(.62f, .66f, .72f); RenderSettings.ambientEquatorColor = new Color(.52f, .49f, .44f); RenderSettings.ambientGroundColor = new Color(.36f, .31f, .26f);
+            RenderSettings.ambientSkyColor = new Color(.52f, .56f, .62f); RenderSettings.ambientEquatorColor = new Color(.44f, .41f, .37f); RenderSettings.ambientGroundColor = new Color(.30f, .26f, .22f);
         }
     }
 }
