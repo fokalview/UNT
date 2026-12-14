@@ -30,8 +30,9 @@ namespace Clareza
                 Debug.Log("URP_POSTDATA " + (data.postProcessData != null));
                 data.renderingMode = RenderingMode.ForwardPlus; // the room has more lights than plain forward allows per object
                 AddOcclusion(data);
-                EditorUtility.SetDirty(data);
             }
+            TuneOcclusion(data.rendererFeatures.FirstOrDefault(f => f != null));
+            EditorUtility.SetDirty(data);
             var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(Dir + "/Clareza.asset");
             if (asset == null)
             {
@@ -72,17 +73,22 @@ namespace Clareza
             feature.name = "Room occlusion";
             AssetDatabase.AddObjectToAsset(feature, data);
             data.rendererFeatures.Add(feature);
-            var fso = new SerializedObject(feature);
-            var intensity = fso.FindProperty("m_Settings.Intensity"); if (intensity != null) intensity.floatValue = 1.4f;
-            var radius = fso.FindProperty("m_Settings.Radius"); if (radius != null) radius.floatValue = 0.45f;
-            var direct = fso.FindProperty("m_Settings.DirectLightingStrength"); if (direct != null) direct.floatValue = 0.35f;
-            fso.ApplyModifiedPropertiesWithoutUndo();
             // The renderer keeps a second list of feature ids beside the feature list.
             var dso = new SerializedObject(data); dso.Update();
             var map = dso.FindProperty("m_RendererFeatureMap");
             if (map != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out string guid, out long id))
             { map.arraySize = data.rendererFeatures.Count; map.GetArrayElementAtIndex(map.arraySize - 1).longValue = id; dso.ApplyModifiedPropertiesWithoutUndo(); }
-            Debug.Log("URP_OCCLUSION added intensity=" + (intensity != null) + " radius=" + (radius != null));
+        }
+
+        static void TuneOcclusion(ScriptableRendererFeature feature)
+        {
+            if (feature == null) return;
+            var fso = new SerializedObject(feature);
+            var intensity = fso.FindProperty("m_Settings.Intensity"); if (intensity != null) intensity.floatValue = 1.0f;
+            var radius = fso.FindProperty("m_Settings.Radius"); if (radius != null) radius.floatValue = 0.4f;
+            var direct = fso.FindProperty("m_Settings.DirectLightingStrength"); if (direct != null) direct.floatValue = 0.25f;
+            fso.ApplyModifiedPropertiesWithoutUndo(); EditorUtility.SetDirty(feature);
+            Debug.Log("URP_OCCLUSION intensity=" + (intensity != null) + " radius=" + (radius != null) + " direct=" + (direct != null));
         }
 
         // The project's own plain surface, made for whichever pipeline is active.
@@ -154,6 +160,11 @@ namespace Clareza
         // Scene set-up: effects, the room's reflection capture and a matte board.
         public static void Apply(Vector3 boardCenter)
         {
+            // URP dims spot and point lights with the square of distance, where the built-in pipeline used a
+            // gentler curve. The room was lit for the old curve, so its lamps are raised to give the same light
+            // at the distances this room has (3 to 7 m).
+            foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+                if (l.type == LightType.Spot || l.type == LightType.Point) { l.intensity *= 3.2f; l.range *= 1.6f; }
             foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
                 Debug.Log("REALISM_LIGHT " + l.name + " type=" + l.type + " intensity=" + l.intensity + " range=" + l.range + " shadows=" + l.shadows + " pos=" + l.transform.position);
             var near = Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None).Where(r => Vector3.Distance(r.bounds.center, boardCenter) < 45f).ToArray();

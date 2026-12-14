@@ -427,6 +427,10 @@ namespace Clareza {
    foreach(var c in Camera.allCameras)Debug.Log("CAMERA "+c.name+" depth="+c.depth+" clear="+c.clearFlags+" main="+(c==Camera.main));
    if(Camera.allCamerasCount!=2||Camera.main!=eye)throw new Exception("Expected only the learner camera and the book camera, found "+Camera.allCamerasCount);
    Seat(2);yield return new WaitForSeconds(.7f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"look-back.png"));yield return new WaitForSeconds(.4f);
+   // Frame time at the plain and the full quality level, with the frame cap off. A flat screen at this window size, not a headset.
+   int vs=QualitySettings.vSyncCount;QualitySettings.vSyncCount=0;Application.targetFrameRate=-1;
+   foreach(int q in new[]{0,2}){VisualQuality.Set(q);yield return new WaitForSeconds(.5f);int f0=Time.frameCount;float t0=Time.realtimeSinceStartup;yield return new WaitForSeconds(2);float ms=(Time.realtimeSinceStartup-t0)*1000f/Mathf.Max(1,Time.frameCount-f0);Debug.Log("PERF_FRAME level="+q+" ms="+ms.ToString("0.00")+" fps="+(1000f/ms).ToString("0")+" size="+Screen.width+"x"+Screen.height+" gpu="+SystemInfo.graphicsDeviceName);}
+   QualitySettings.vSyncCount=vs;
    VisualQuality.Set(savedLevel);VisualQuality.Clean=false;
    Seat(0);teacherMotion.Present();yield return new WaitForSeconds(.5f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-tap.png"));yield return new WaitForSeconds(.9f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-present.png"));yield return new WaitForSeconds(1.6f);
    if(teacherMotion.IsPresenting)throw new Exception("Teacher gesture did not settle");
