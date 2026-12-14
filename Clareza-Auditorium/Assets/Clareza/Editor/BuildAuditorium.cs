@@ -9,6 +9,8 @@ using UnityEditor.Build.Reporting;
 namespace Clareza {
  public static class BuildAuditorium {
   public static void Build() {
+   // A fresh clone has no generated scenes: make the circuit room first, because doing so replaces the open scene.
+   if(!File.Exists("Assets/Clareza/Scenes/Classroom.unity"))BuildMvp.CreateScene();
    var source=EditorSceneManager.OpenScene("Assets/University Classroom/Demo.unity");
    var board=UnityEngine.Object.FindObjectsOfType<Renderer>().First(r=>r.name=="Blackboard");
    var boardCenter=board.bounds.center;

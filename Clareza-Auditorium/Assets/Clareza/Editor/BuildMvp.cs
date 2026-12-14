@@ -12,18 +12,7 @@ namespace Clareza
         public static void Run()
         {
             Validate();
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            var classroom = new GameObject("Clareza Lesson").AddComponent<Classroom>();
-            string materialPath = "Assets/Clareza/Surface.mat";
-            var surface = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
-            if (surface == null) {
-                surface = new Material(Shader.Find("Standard"));
-                AssetDatabase.CreateAsset(surface, materialPath);
-            }
-            classroom.surfaceMaterial = surface;
-            Directory.CreateDirectory("Assets/Clareza/Scenes");
-            string path = "Assets/Clareza/Scenes/Classroom.unity";
-            EditorSceneManager.SaveScene(scene, path);
+            string path = CreateScene();
             EditorBuildSettings.scenes = new [] { new EditorBuildSettingsScene(path, true) };
             PlayerSettings.companyName = "U-Now Technology";
             PlayerSettings.productName = "Clareza Circuit Studio";
@@ -37,6 +26,24 @@ namespace Clareza
             });
             if (report.summary.result != BuildResult.Succeeded) throw new Exception("Build failed: " + report.summary.result);
             Debug.Log("CLAREZA_BUILD_SUCCESS");
+        }
+        // Generated scenes are not kept in git, so a fresh clone has none. This makes the circuit study
+        // room scene and returns its path. It replaces whatever scene is open in the editor.
+        public static string CreateScene()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var classroom = new GameObject("Clareza Lesson").AddComponent<Classroom>();
+            string materialPath = "Assets/Clareza/Surface.mat";
+            var surface = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+            if (surface == null) {
+                surface = new Material(Shader.Find("Standard"));
+                AssetDatabase.CreateAsset(surface, materialPath);
+            }
+            classroom.surfaceMaterial = surface;
+            if (!Directory.Exists("Assets/Clareza/Scenes")) { Directory.CreateDirectory("Assets/Clareza/Scenes"); AssetDatabase.Refresh(); }
+            string path = "Assets/Clareza/Scenes/Classroom.unity";
+            EditorSceneManager.SaveScene(scene, path);
+            return path;
         }
         public static void Validate()
         {
