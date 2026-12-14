@@ -40,6 +40,7 @@
   .desk [role=tabpanel] { border-left:2px solid var(--vein); padding-left:20px; min-height:150px; }
   .badge { display:inline-block; border:1px solid var(--open); color:var(--open); padding:2px 10px; font:600 .75rem system-ui, sans-serif; letter-spacing:.08em; }
   .people { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:22px; }
+  .note { border:1px solid var(--brass-dim); padding:8px 12px; margin:10px 0 0; }
   .people h3 { margin:0 0 8px; font:600 1rem system-ui, "Segoe UI", sans-serif; color:var(--brass); }
   .people ul { list-style:none; margin:0; padding:0; } .people li { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:7px 0; border-bottom:1px solid #ffffff14; }
   .people li span.grow { flex:1; min-width:120px; } .people li button { padding:5px 10px; font-size:.82rem; }
@@ -88,6 +89,9 @@
         <div>
           <h3>The hall</h3>
           <div class="row" style="margin-top:0"><button id="hallEnter">Enter the hall</button><button id="hallLeave" hidden>Leave</button><span id="hallWhere" class="muted"></span></div>
+          <p id="observed" class="note" hidden role="status">An observer from your organization's staff is in this hall and can hear every conversation here, including seated ones.</p>
+          <div class="row" id="voiceRow" hidden><button id="micOn">Turn on microphone</button><button id="micMute" hidden aria-pressed="false">Mute</button><span id="voiceState" class="muted">Voice is off.</span></div>
+          <div class="row" id="observeRow" hidden></div>
           <div class="row" id="seats" hidden></div>
           <ul id="hallPeople" aria-label="People in this hall"></ul>
           <p class="muted" id="hallNote">On the open floor anyone can talk to anyone. Sit at a lounge to talk privately: only the people seated with you hear you.</p>
@@ -103,7 +107,24 @@
           <ul id="partyList" aria-label="Party members"></ul>
           <ul id="partyInvites" aria-label="Party invitations"></ul>
           <p class="muted">A party arrives in the same hall. Someone in class stays in class: join their class to be with them.</p>
+          <ul id="partyClasses" aria-label="Your party's classes"></ul>
         </div>
+        <div>
+          <h3>Take a class</h3>
+          <ul id="classChoices" aria-label="Lessons you can take now"></ul>
+          <p class="muted">Alone is your own copy at your own pace. With your party is one copy for the party. With everyone puts you in a shared copy of up to 30 people; a new one opens when it fills.</p>
+          <p id="standing" class="muted" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <section style="margin-top:26px" aria-labelledby="modTitle" id="modSection" hidden>
+      <h2 id="modTitle">Moderation</h2>
+      <p class="muted">Five strikes within 30 days suspend a person here for two hours: they are taken out of the hall and their class. Strikes from the automated monitor are marked as such.</p>
+      <div class="people">
+        <div><h3>Suspended now</h3><ul id="modBans"></ul></div>
+        <div><h3>Recent strikes</h3><ul id="modStrikes"></ul></div>
+        <div><h3>Reports</h3><ul id="modReports"></ul></div>
       </div>
     </section>
 
@@ -168,7 +189,10 @@ async function people() {
   let hall = null; if (inHall) { try { hall = await api('GET', H); } catch (e) { inHall = false; } }
   $('hallEnter').hidden = !!hall; $('hallLeave').hidden = !hall; $('seats').hidden = !hall;
   $('hallWhere').textContent = hall ? 'Hall ' + hall.instance + ' · ' + (hall.people.length + 1) + ' of ' + hall.capacity + (hall.circle ? ' · seated, private' : hall.openTalk ? ' · open floor' : ' · open floor (friends and party only)') : 'You are not in the hall.';
-  $('hallPeople').replaceChildren(...(hall ? hall.people.map(p => item(p.username + (p.friend ? ' (friend)' : '') + ' — ' + (p.circle ? 'seated' : 'open floor') + ', ' + HEAR[p.hear],
+  $('observed').hidden = !(hall && hall.observed); $('voiceRow').hidden = !hall; voiceHall = hall;
+  if (!hall) stopVoice();
+  $('hallPeople').replaceChildren(...(hall ? hall.people.map(p => item(p.username + (p.observer ? ' (observer)' : p.friend ? ' (friend)' : '') + ' — ' + (p.circle ? 'seated' : 'open floor') + ', ' + HEAR[p.hear] + (voiceLinked(p.id) ? ', voice connected' : ''),
+    ...(isStaff() ? [act('Strike', async () => { const reason = prompt('Reason for the strike (they will see it):'); if (reason) { const r = await api('POST', '/v1/orgs/' + org() + '/members/' + p.id + '/strike', { reason }); say(p.username + ' now has ' + r.strikes + ' of ' + r.of + ' strikes.' + (r.suspendedUntil ? ' Suspended until ' + clock(r.suspendedUntil) + '.' : '')); } })] : []),
     act('Report', async () => { const reason = prompt('What happened?'); if (reason) { await api('POST', '/v1/users/' + p.id + '/report', { reason }); say('Reported to your organization\'s staff.'); } }),
     act('Block', () => api('POST', '/v1/users/' + p.id + '/block', {})))) : []));
   if (hall) $('seats').replaceChildren(...hall.circles.map(c => act((hall.circle === c.id ? 'Stand up from ' : 'Sit at ') + c.id.replace('-', ' ') + ' (' + c.taken + '/' + c.seats + ')', () => api('POST', H + '/sit', { circle: hall.circle === c.id ? null : c.id }))));
@@ -182,12 +206,95 @@ async function people() {
         ...(party.party && party.party.orgId === org() ? [act('Invite to party', async () => { const r = await api('POST', '/v1/parties/' + party.party.id + '/invite', { userId: f.id }); say(r.where.place === 'class' ? f.username + ' is in class. They will see the invitation when they come out.' : 'Invitation sent.'); })] : []),
         act('Remove', () => api('POST', '/v1/friends/' + f.id + '/remove', {})))));
   const p = party.party;
+  $('partyClasses').replaceChildren(...(p ? p.classes.map(c => item('Party class: ' + c.title + ' (' + c.present + ' there)', act('Join', async () => { await api('POST', '/v1/sessions/' + c.sessionId + '/join', {}); inHall = false; say('You joined your party in ' + c.title + '. Open the student page to take part.'); }))) : []));
+  const lessons = (await api('GET', '/v1/orgs/' + org() + '/lessons')).items.filter(l => l.scope === 'published');
+  $('classChoices').replaceChildren(...lessons.map(l => item(l.title,
+    act('Alone', () => attend(l, 'alone')), ...(p && p.orgId === org() ? [act('With my party', () => attend(l, 'party'))] : []), act('With everyone', () => attend(l, 'open')))));
+  const st = await api('GET', '/v1/orgs/' + org() + '/standing');
+  $('standing').textContent = st.suspendedUntil ? 'You are suspended here until ' + clock(st.suspendedUntil) + '.' : st.strikes ? 'You have ' + st.strikes + ' of ' + st.of + ' strikes: ' + st.items.filter(i => !i.revoked).map(i => i.reason + ' (' + i.by + ')').join('; ') + '.' : '';
+  $('observeRow').hidden = !isEnforcer() || !!hall;
+  if (isEnforcer() && !hall) { const ins = (await api('GET', '/v1/orgs/' + org() + '/hall/instances')).items; $('observeRow').replaceChildren(...ins.map(i => act('Observe hall ' + i.instance + ' (' + i.people + ')', async () => { await api('POST', '/v1/orgs/' + org() + '/hall/enter', { observe: true, instance: i.instance }); inHall = true; }))); }
+  $('modSection').hidden = !isStaff();
+  if (isStaff()) {
+    const m = await api('GET', '/v1/orgs/' + org() + '/moderation');
+    $('modBans').replaceChildren(...m.suspended.map(b => item(b.username + ' — until ' + clock(b.until), ...(isEnforcer() ? [act('End suspension', () => api('POST', '/v1/bans/' + b.id + '/lift', {}))] : []))));
+    $('modStrikes').replaceChildren(...m.strikes.slice(0, 30).map(x => item(x.username + ': ' + x.reason + ' — ' + x.by + (x.revoked ? ' (taken back)' : ''), ...(x.revoked ? [] : [act('Take back', () => api('POST', '/v1/strikes/' + x.id + '/revoke', {}))]))));
+    $('modReports').replaceChildren(...m.reports.slice(0, 30).map(r => item(r.subject + ': ' + r.reason + ' (from ' + r.reporter + ')')));
+  }
   $('partyNew').hidden = !!p; $('partyLeave').hidden = !p; $('partyGather').hidden = !p || p.leaderId !== me.id;
   $('partyList').replaceChildren(...(p ? [...p.members.map(m => item(m.username + (m.leader ? ' (leader)' : '') + ' — ' + whereText(m.where))), ...p.invited.map(m => item(m.username + ' — invited'))] : []));
   $('partyInvites').replaceChildren(...party.invites.map(i => item('Party invitation from ' + i.fromName, act('Join', () => api('POST', '/v1/parties/' + i.id + '/accept', {})), act('Decline', () => api('POST', '/v1/parties/' + i.id + '/decline', {})))));
 }
+const isStaff = () => ['owner', 'enforcer', 'teacher'].includes(role()), isEnforcer = () => ['owner', 'enforcer'].includes(role());
+async function attend(l, mode) {
+  const s = await api('POST', '/v1/orgs/' + org() + '/lessons/' + l.id + '/attend', { mode }); inHall = false;
+  say('You are in ' + s.title + (mode === 'alone' ? ', on your own' : mode === 'party' ? ', with your party' : ', with everyone') + '. Open the student page to take part.');
+}
+
+// ---------- voice ----------
+// The browser talks straight to the other browser. The server only passes the messages that set that up, and only
+// between people who may hear each other; this page sends its microphone only to people the server says may hear it.
+let mic = null, muted = false, voiceHall = null, voiceTimer = 0, iceServers = null; const peers = new Map();
+const voiceLinked = id => { const v = peers.get(id); return !!v && v.pc.connectionState === 'connected'; };
+async function startVoice() {
+  if (!iceServers) iceServers = (await api('GET', '/v1/voice/config')).iceServers;
+  mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  $('micOn').hidden = true; $('micMute').hidden = false;
+  clearInterval(voiceTimer); voiceTimer = setInterval(() => voiceTick().catch(() => {}), 1000); await voiceTick();
+}
+function stopVoice() {
+  clearInterval(voiceTimer); voiceTimer = 0;
+  for (const id of [...peers.keys()]) hangUp(id, true);
+  if (mic) mic.getTracks().forEach(t => t.stop()); mic = null; muted = false;
+  $('micOn').hidden = false; $('micMute').hidden = true; $('micMute').textContent = 'Mute'; $('micMute').setAttribute('aria-pressed', 'false'); $('voiceState').textContent = 'Voice is off.';
+}
+const signal = (to, kind, data) => api('POST', '/v1/orgs/' + org() + '/hall/signal', { to, kind, data }).catch(() => {});
+function connect(id, offering) {
+  const pc = new RTCPeerConnection({ iceServers }), audio = new Audio(); audio.autoplay = true;
+  const v = { pc, audio, pending: [], sender: null }; peers.set(id, v);
+  pc.onicecandidate = e => { if (e.candidate) signal(id, 'ice', e.candidate.toJSON()); };
+  pc.ontrack = e => { audio.srcObject = e.streams[0] || new MediaStream([e.track]); };
+  if (offering) {
+    v.sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
+    (async () => { await pc.setLocalDescription(await pc.createOffer()); signal(id, 'offer', pc.localDescription.toJSON()); })();
+  }
+  return v;
+}
+function hangUp(id, tell) { const v = peers.get(id); if (!v) return; v.pc.close(); v.audio.srcObject = null; peers.delete(id); if (tell) signal(id, 'bye'); }
+function permit(v, p) {
+  if (v.sender) v.sender.replaceTrack(mic && !muted && p.heardBy === 'clear' ? mic.getAudioTracks()[0] : null).catch(() => {});
+  v.audio.muted = p.hear !== 'clear';
+}
+async function voiceTick() {
+  if (!mic || !voiceHall) return;
+  const H = '/v1/orgs/' + org() + '/hall', hall = await api('GET', H), inbox = (await api('GET', H + '/signals')).items;
+  voiceHall = hall;
+  const allowed = new Map(hall.people.filter(p => p.hear === 'clear' || p.heardBy === 'clear').map(p => [p.id, p]));
+  for (const id of [...peers.keys()]) if (!allowed.has(id)) hangUp(id, true);
+  for (const [id, p] of allowed) { const v = peers.get(id) || (me.id < id ? connect(id, true) : null); if (v) permit(v, p); }
+  for (const m of inbox) {
+    if (m.kind === 'bye') { hangUp(m.from, false); continue; }
+    let v = peers.get(m.from);
+    if (m.kind === 'offer') {
+      if (!allowed.has(m.from)) continue;
+      if (v) hangUp(m.from, false);
+      v = connect(m.from, false);
+      await v.pc.setRemoteDescription(m.data);
+      v.sender = v.pc.getTransceivers()[0].sender; v.pc.getTransceivers()[0].direction = 'sendrecv'; permit(v, allowed.get(m.from));
+      await v.pc.setLocalDescription(await v.pc.createAnswer()); signal(m.from, 'answer', v.pc.localDescription.toJSON());
+      for (const c of v.pending.splice(0)) await v.pc.addIceCandidate(c).catch(() => {});
+    } else if (m.kind === 'answer' && v && v.pc.signalingState === 'have-local-offer') {
+      await v.pc.setRemoteDescription(m.data); for (const c of v.pending.splice(0)) await v.pc.addIceCandidate(c).catch(() => {});
+    } else if (m.kind === 'ice' && v) { if (v.pc.remoteDescription) await v.pc.addIceCandidate(m.data).catch(() => {}); else v.pending.push(m.data); }
+  }
+  const linked = [...peers.keys()].filter(voiceLinked).length;
+  $('voiceState').textContent = (muted ? 'Muted. ' : 'Microphone on. ') + (linked ? 'Voice connected with ' + linked + (linked === 1 ? ' person.' : ' people.') : 'No one in earshot.');
+}
+$('micOn').onclick = guard(async () => { try { await startVoice(); } catch (e) { stopVoice(); throw new Error(e.name === 'NotAllowedError' ? 'The browser was not allowed to use your microphone.' : e.message); } });
+$('micMute').onclick = () => { muted = !muted; $('micMute').textContent = muted ? 'Unmute' : 'Mute'; $('micMute').setAttribute('aria-pressed', String(muted)); if (voiceHall) for (const p of voiceHall.people) { const v = peers.get(p.id); if (v) permit(v, p); } };
+
 $('hallEnter').onclick = guard(async () => { await api('POST', '/v1/orgs/' + org() + '/hall/enter', {}); inHall = true; await people(); });
-$('hallLeave').onclick = guard(async () => { await api('POST', '/v1/orgs/' + org() + '/hall/leave', {}); inHall = false; await people(); });
+$('hallLeave').onclick = guard(async () => { stopVoice(); await api('POST', '/v1/orgs/' + org() + '/hall/leave', {}); inHall = false; await people(); });
 $('friendAdd').onclick = guard(async () => { const r = await api('POST', '/v1/friends/request', { username: $('friendName').value }); $('friendName').value = ''; say(r.state === 'friend' ? 'You and ' + r.username + ' are now friends.' : 'Request sent to ' + r.username + '.'); await people(); });
 $('partyNew').onclick = guard(async () => { await api('POST', '/v1/parties', { orgId: org() }); await people(); });
 $('partyLeave').onclick = guard(async () => { await api('POST', '/v1/parties/' + party.party.id + '/leave', {}); await people(); });

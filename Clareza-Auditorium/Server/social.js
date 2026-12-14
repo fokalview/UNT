@@ -23,7 +23,7 @@ const PARTY_MAX = 8;
 // everyone in their hall instance, circles included, and everyone there is told an observer is present.
 const SIGNAL_MAX = 20000;
 
-module.exports = function social({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, createSession, readableLesson, mod, hallCapacity = 24, openSeats: OPEN_SEATS = 30 }) {
+module.exports = function social({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, createSession, readableLesson, mod, hallCapacity = 24, openSeats: OPEN_SEATS = 30, iceServers = [{ urls: 'stun:stun.l.google.com:19302' }] }) {
   const pair = (a, b) => (a < b ? [a, b] : [b, a]);
   const blocked = (a, b) => !!one('SELECT 1 AS x FROM blocks WHERE (user_id = ? AND blocked_id = ?) OR (user_id = ? AND blocked_id = ?)', a, b, b, a);
   const friends = (a, b) => { const [x, y] = pair(a, b); return !!one("SELECT 1 AS x FROM friendships WHERE user_a = ? AND user_b = ? AND state = 'accepted'", x, y); };
@@ -323,6 +323,8 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   route('POST', '/v1/orgs/:org/hall/leave', c => leaveHall(c.user));
   route('POST', '/v1/orgs/:org/hall/settings', c => setHall(c.user, c.p.org, c.body));
   route('GET', '/v1/orgs/:org/hall/instances', c => instances(c.user, c.p.org));
+  // Where browsers look for a way to reach each other. A TURN relay (needed on strict school networks) goes here too.
+  route('GET', '/v1/voice/config', () => ({ iceServers }));
   route('POST', '/v1/orgs/:org/hall/signal', c => signal(c.user, c.p.org, c.body));
   route('GET', '/v1/orgs/:org/hall/signals', c => collect(c.user, c.p.org));
   route('POST', '/v1/orgs/:org/lessons/:id/attend', c => attend(c.user, c.p.org, c.p.id, c.body));

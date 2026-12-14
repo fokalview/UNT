@@ -143,6 +143,28 @@ No video is stored.
 - **Who hears whom**: on the open floor everyone hears everyone, unless the owner turns open talk off, in which case only friends and party members do. Sitting at a seating group (`lounge-left`, `lounge-right`, four seats each) puts a person in its private circle: people in the same circle hear each other and nobody else hears them or is heard by them. The hall state gives `hear: clear | none` for each person; this is the rule a voice service must follow. No voice service exists yet.
 - **A class is never interrupted.** Inviting someone in class to a party, or gathering the party, does not move them: the answer names who is in class. `POST /v1/friends/:id/join` takes you into a friend's hall instance, or into their class if the class's own rules let you in (an invite-only class still needs its code).
 
+### Ranks, strikes and suspensions (`moderation.js`)
+
+- Ranks, highest first: **owner**, **enforcer** (the Observer & Enforcer), **teacher**, **student**. Only the owner makes someone an enforcer (`POST /v1/orgs/:org/members/:id/role`, or an enforcer invite). Enforcers can do everything teachers can.
+- A strike can go only to someone of a lower rank, with a reason the person can read (`GET /v1/orgs/:org/standing`).
+- **Five strikes within 30 days suspend a person in that organization for two hours.** They are taken out of the hall and out of any class, and cannot enter either until it ends. A suspension starts a fresh count.
+- Whoever gave a strike, an enforcer or the owner can take it back; an enforcer or the owner can end a suspension early. Staff see suspensions, recent strikes and reports at `GET /v1/orgs/:org/moderation`.
+- **Automated monitor:** an outside AI service can give strikes to students only, by calling `POST /v1/orgs/:org/monitor/strike` with the header `x-clareza-monitor-key` set to `CLAREZA_MONITOR_KEY`. Without that variable the route does not exist. No monitor is connected yet.
+- **Observers:** the owner and enforcers can enter a hall instance as an observer (`observe: true`). An observer hears everyone there, seated circles included, and everyone in that instance is told one is present; blocking does not hide an observer. They can also look in on any class, including invite-only ones, and the class record marks them as an observer.
+
+### Class instances
+
+`POST /v1/orgs/:org/lessons/:id/attend` with `mode`:
+- `alone`: a private copy of the lesson, at the student's own pace. Friends cannot walk in.
+- `party`: one copy for the student's party; only party members can enter. The party's running classes are listed in `GET /v1/party`.
+- `open`: a shared copy with the general audience, up to 30 people, which runs on its own (only staff can pause it). A new copy opens when every running one is full. `GET /v1/orgs/:org/lessons/:id/running` shows them.
+
+A student's copy closes when its last person leaves. A teacher's own class is unchanged.
+
+### Voice
+
+Browsers send audio straight to each other (WebRTC). The server passes only the messages that set up a connection (`POST /v1/orgs/:org/hall/signal`, `GET /v1/orgs/:org/hall/signals`), and only while at least one of the two may hear the other. Each person in the hall state carries `hear` (whether you hear them) and `heardBy` (whether they hear you); the lobby page sends its microphone only where `heardBy` is `clear`. `GET /v1/voice/config` gives the browsers' connection servers, set with `CLAREZA_ICE_SERVERS` (JSON). The default is one public STUN server, which is enough on most home networks; strict networks, which many schools run, also need a TURN relay, which costs money to run.
+
 ## Routes
 
 All bodies are JSON. All routes except register, login, `/health` and the two pages need
@@ -247,7 +269,9 @@ Not verified in that original API-only run (see the Stage 1 report for subsequen
 
 ## Not done
 
-- Voice chat. The server decides who may hear whom, but nothing carries audio yet, and the Unity hall shows the private circles without being connected to this service.
+- Voice in the Unity app and in classes. Voice works on the lobby web page in the hall only; the Unity hall is not connected to this service yet.
+- A TURN relay for voice on strict networks.
+- The automated monitor itself: the strike route for it exists, but no AI service listens or judges yet.
 - Moderation tools beyond block and report: no mute, no removal from the hall, no report review screen.
 
 - The Unity client still calls the local service. Pointing it here is the next stage

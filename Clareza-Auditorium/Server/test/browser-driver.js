@@ -4,9 +4,9 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 
-async function browser(executable) {
+async function browser(executable, extraArgs = []) {
   const profile = fs.mkdtempSync(path.join(process.env.CLAREZA_TEST_ARTIFACTS || os.tmpdir(), 'clareza-browser-'));
-  const child = spawn(executable, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', 'about:blank'], { windowsHide: true, stdio: 'ignore' });
+  const child = spawn(executable, ['--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', ...extraArgs, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
   let launchError; child.on('error', e => { launchError = e; });
   const portFile = path.join(profile, 'DevToolsActivePort');
   for (let i = 0; !fs.existsSync(portFile); i++) {
