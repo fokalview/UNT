@@ -21,6 +21,7 @@ namespace Clareza
         {
             eye = new GameObject("Clareza Visitor").AddComponent<Camera>(); eye.tag = "MainCamera";
             eye.gameObject.AddComponent<AudioListener>();
+            eye.gameObject.AddComponent<HallAmbience>(); // beside the listener, so it is heard everywhere in the hall
             eye.nearClipPlane = 0.08f; eye.farClipPlane = 200; eye.fieldOfView = 62;
             VisualQuality.Target = eye; VisualQuality.Clean = true;
             Look(new Vector3(-4f, 1.7f, -14f), new Vector3(1f, 4.5f, 8f));
@@ -62,6 +63,10 @@ namespace Clareza
             yield return new WaitForSeconds(2f);
             float ms = (Time.realtimeSinceStartup - t0) * 1000f / Mathf.Max(1, Time.frameCount - f0);
             Debug.Log("HALL_PERF_FRAME ms=" + ms.ToString("0.00") + " size=" + Screen.width + "x" + Screen.height + " renderers=" + FindObjectsByType<Renderer>(FindObjectsSortMode.None).Length);
+            // What is actually reaching the speakers: loudness over about a second, and the loudest moment.
+            var buf = new float[4096]; double sum = 0; float peak = 0; int count = 0;
+            for (int k = 0; k < 12; k++) { AudioListener.GetOutputData(buf, 0); foreach (var v in buf) { sum += v * v; peak = Mathf.Max(peak, Mathf.Abs(v)); count++; } yield return new WaitForSeconds(.09f); }
+            Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (white noise alone at 10% is rms 0.0577)");
             Debug.Log("HALL_PICTURES_SAVED");
             Application.Quit();
         }
