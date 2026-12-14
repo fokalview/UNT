@@ -26,7 +26,8 @@ namespace Clareza
                 data = ScriptableObject.CreateInstance<UniversalRendererData>();
                 AssetDatabase.CreateAsset(data, Dir + "/ClarezaRenderer.asset");
                 ResourceReloader.ReloadAllNullIn(data, UniversalRenderPipelineAsset.packagePath);
-                data.postProcessData = PostProcessData.GetDefaultPostProcessData();
+                if (data.postProcessData == null) data.postProcessData = AssetDatabase.LoadAssetAtPath<PostProcessData>("Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset");
+                Debug.Log("URP_POSTDATA " + (data.postProcessData != null));
                 data.renderingMode = RenderingMode.ForwardPlus; // the room has more lights than plain forward allows per object
                 AddOcclusion(data);
                 EditorUtility.SetDirty(data);
