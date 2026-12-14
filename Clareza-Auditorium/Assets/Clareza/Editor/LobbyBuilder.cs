@@ -51,7 +51,10 @@ namespace Clareza
 
             Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); People(); Light();
 
-            new GameObject("Hall visitor").AddComponent<LobbyPreview>();
+            var visitor = new GameObject("Hall visitor").AddComponent<LobbyPreview>();
+            // The visitor's own body, seen in third person. Named so the builder's other people are not mistaken for it.
+            try { var body = Person("Male_Adult_01", "m_idle_breathe_01", new Vector3(-4f, 0, -14f), 20, 1.78f); if (body != null) { body.name = "Visitor body"; visitor.body = body; } }
+            catch (System.Exception e) { Debug.LogWarning("HALL_VISITOR_BODY failed: " + e.Message); }
             UrpSetup.AddQuality();
             var probe = new GameObject("Hall reflection").AddComponent<ReflectionProbe>();
             probe.mode = ReflectionProbeMode.Realtime; probe.refreshMode = ReflectionProbeRefreshMode.OnAwake; probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.NoTimeSlicing;
@@ -453,13 +456,13 @@ namespace Clareza
             return true;
         }
 
-        static void Person(string name, string motion, Vector3 pos, float yaw, float height)
+        static GameObject Person(string name, string motion, Vector3 pos, float yaw, float height)
         {
             string dir = "Assets/Rocketbox/Avatars/" + name, fbx = dir + "/" + name + ".fbx", move = "Assets/Rocketbox/Animations/" + motion + ".fbx";
-            if (!Legacy(fbx)) { Debug.LogWarning("HALL_PERSON missing " + name); return; }
+            if (!Legacy(fbx)) { Debug.LogWarning("HALL_PERSON missing " + name); return null; }
             var holder = new GameObject(name); holder.transform.SetParent(root, false);
             var inst = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(fbx)); inst.transform.SetParent(holder.transform, false);
-            var rs = inst.GetComponentsInChildren<Renderer>(); if (rs.Length == 0) return;
+            var rs = inst.GetComponentsInChildren<Renderer>(); if (rs.Length == 0) return holder;
             // Skin, clothes and hair pictures sit beside the model; hair and lashes are cut out by their transparency.
             foreach (var r in rs)
             {
@@ -495,6 +498,7 @@ namespace Clareza
                 a.AddClip(clip, clip.name); a.clip = clip; a.playAutomatically = true; a.wrapMode = WrapMode.Loop; a.cullingType = AnimationCullingType.AlwaysAnimate;
             }
             Debug.Log("HALL_PERSON " + name + " original=" + original + " motion=" + (clip != null ? clip.name + ":" + clip.length.ToString("0.0") + "s" : "none") + " parts=" + string.Join(",", rs.Select(r => r.name + "[" + string.Join("|", r.sharedMaterials.Select(m => m != null ? m.name : "none")) + "]")));
+            return holder;
         }
 
         static void Light()

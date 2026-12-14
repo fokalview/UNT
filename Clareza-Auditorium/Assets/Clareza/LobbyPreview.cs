@@ -15,7 +15,10 @@ namespace Clareza
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void OpenHall() { if ((Shot || Array.IndexOf(Environment.GetCommandLineArgs(), "--hall") >= 0) && SceneManager.GetActiveScene().name != "Lobby") SceneManager.LoadScene("Lobby"); }
 
-        Camera eye; float yaw, pitch;
+        public GameObject body;              // the visitor's own avatar, shown in third person
+        public const string ViewKey = "Clareza.View";
+        Camera eye; float yaw, pitch; Vector3 feet; bool third; Renderer[] bodyParts = new Renderer[0];
+        const float EyeHeight = 1.62f, Behind = 3.0f, Above = 0.55f;
 
         void Start()
         {
@@ -24,23 +27,41 @@ namespace Clareza
             eye.gameObject.AddComponent<HallAmbience>(); // beside the listener, so it is heard everywhere in the hall
             eye.nearClipPlane = 0.08f; eye.farClipPlane = 200; eye.fieldOfView = 62;
             VisualQuality.Target = eye; VisualQuality.Clean = true;
-            Look(new Vector3(-4f, 1.7f, -14f), new Vector3(1f, 4.5f, 8f));
+            if (body != null) bodyParts = body.GetComponentsInChildren<Renderer>();
+            third = PlayerPrefs.GetInt(ViewKey, 0) == 1;
+            feet = new Vector3(-4f, 0, -14f); Face(new Vector3(1f, 4.5f, 8f)); Place();
             if (Shot) StartCoroutine(Pictures());
         }
 
-        void Look(Vector3 from, Vector3 at)
+        // Turns to look at a point from where the visitor stands.
+        void Face(Vector3 at)
         {
-            eye.transform.position = from; eye.transform.LookAt(at);
-            var e = eye.transform.eulerAngles; yaw = e.y; pitch = e.x > 180 ? e.x - 360 : e.x;
+            var d = at - (feet + Vector3.up * EyeHeight);
+            yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg; pitch = -Mathf.Atan2(d.y, new Vector2(d.x, d.z).magnitude) * Mathf.Rad2Deg;
+        }
+        void Look(Vector3 from, Vector3 at) { feet = new Vector3(from.x, from.y - EyeHeight, from.z); Face(at); Place(); }
+
+        // First person: the camera is the visitor's eyes and their body is hidden. Third person: the camera sits behind
+        // and above the body, and the body turns with the visitor.
+        void Place()
+        {
+            var look = Quaternion.Euler(pitch, yaw, 0); var head = feet + Vector3.up * EyeHeight;
+            if (body != null) { body.transform.position = feet; body.transform.rotation = Quaternion.Euler(0, yaw, 0); }
+            foreach (var r in bodyParts) if (r != null) r.enabled = third;
+            if (!third) { eye.transform.SetPositionAndRotation(head, look); return; }
+            var pivot = head + Vector3.up * Above;
+            eye.transform.SetPositionAndRotation(pivot - look * Vector3.forward * Behind, look);
         }
 
         void Update()
         {
             if (Shot) return;
-            if (Input.GetMouseButton(1)) { yaw += Input.GetAxis("Mouse X") * 2; pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 2, -60, 70); eye.transform.rotation = Quaternion.Euler(pitch, yaw, 0); }
+            if (Input.GetKeyDown(KeyCode.V)) { third = !third; PlayerPrefs.SetInt(ViewKey, third ? 1 : 0); PlayerPrefs.Save(); Debug.Log("HALL_VIEW " + (third ? "third" : "first")); }
+            if (Input.GetMouseButton(1)) { yaw += Input.GetAxis("Mouse X") * 2; pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 2, -60, 70); }
             var move = Quaternion.Euler(0, yaw, 0) * new Vector3(Input.GetAxis("Horizontal"), 0, Input.GetAxis("Vertical"));
-            var p = eye.transform.position + move * Time.deltaTime * (Input.GetKey(KeyCode.LeftShift) ? 6f : 2.5f);
-            p.x = Mathf.Clamp(p.x, -9f, 9f); p.z = Mathf.Clamp(p.z, -15f, 12f); eye.transform.position = p;
+            var p = feet + move * Time.deltaTime * (Input.GetKey(KeyCode.LeftShift) ? 6f : 2.5f);
+            p.x = Mathf.Clamp(p.x, -9f, 9f); p.z = Mathf.Clamp(p.z, -15f, 12f); feet = new Vector3(p.x, feet.y, p.z);
+            Place();
             if (Input.GetKeyDown(KeyCode.Escape)) Application.Quit();
         }
 
@@ -54,11 +75,18 @@ namespace Clareza
                 new[] { new Vector3(3.2f, 1.6f, -2.5f), new Vector3(-0.5f, 2.6f, 10f) },
                 new[] { new Vector3(13f, 6.7f, -13f), new Vector3(-3f, 2.5f, 6f) } };
             string[] names = { "hall-wide", "hall-desk", "hall-balcony" };
+            third = false;
             for (int i = 0; i < views.Length; i++)
             {
                 Look(views[i][0], views[i][1]); yield return new WaitForSeconds(0.8f);
                 ScreenCapture.CaptureScreenshot(Path.Combine(dir, names[i] + ".png")); yield return new WaitForSeconds(0.5f);
             }
+            // The same visitor in third person, standing in the nave and facing the desk.
+            third = true; Look(new Vector3(-1.5f, EyeHeight, -4f), new Vector3(0f, 2.2f, 8f)); yield return new WaitForSeconds(0.8f);
+            ScreenCapture.CaptureScreenshot(Path.Combine(dir, "hall-third-person.png")); yield return new WaitForSeconds(0.5f);
+            Debug.Log("HALL_VIEW_TEST body=" + (body != null) + " shown=" + (bodyParts.Length > 0 && bodyParts[0].enabled) + " behind=" + Vector3.Distance(eye.transform.position, feet + Vector3.up * EyeHeight).ToString("0.00"));
+            third = false; Place();
+            Debug.Log("HALL_VIEW_TEST first hidden=" + (bodyParts.Length > 0 && !bodyParts[0].enabled));
             int f0 = Time.frameCount; float t0 = Time.realtimeSinceStartup; QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
             yield return new WaitForSeconds(2f);
             float ms = (Time.realtimeSinceStartup - t0) * 1000f / Mathf.Max(1, Time.frameCount - f0);
