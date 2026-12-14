@@ -194,3 +194,38 @@ test('party and class: a class is never interrupted; the way to a friend in clas
   await s.api.post(P + '/leave', {}, ben.token); await s.api.post(P + '/leave', {}, cal.token);
   assert.equal((await s.api.get('/v1/party', cal.token)).body.party, null);
 });
+
+test('positions: people walk the hall, voices stop carrying past earshot, and walking out of a circle stands you up', async t => {
+  const s = await start(); t.after(s.stop);
+  const { o, ana, ben, cal, eli, H } = await school(s);
+  for (const p of [ana, ben]) await s.api.post(H + '/enter', {}, p.token);
+  const view = async who => (await s.api.get(H, who.token)).body;
+  const me = (await view(ana)).me; assert.equal(me.z, -14); assert.ok(Math.abs(me.x) <= 2);
+  assert.equal((await s.api.post(H + '/move', { x: 'left', z: 0, yaw: 0 }, ana.token)).status, 400);
+  assert.deepEqual((await s.api.post(H + '/move', { x: 99, z: -99, yaw: -90 }, ana.token)).body, { x: 15.5, z: -15.5, yaw: 270, circle: null }); // kept inside the hall
+  await s.api.post(H + '/move', { x: 0, z: -14, yaw: 0 }, ana.token); await s.api.post(H + '/move', { x: 0, z: 3, yaw: 180 }, ben.token);
+  let b = (await view(ana)).people[0];
+  assert.deepEqual([b.x, b.z, b.yaw, b.distance, b.hear], [0, 3, 180, 17, 'clear']);
+  await s.api.post(H + '/move', { x: 0, z: 5, yaw: 180 }, ben.token);
+  b = (await view(ana)).people[0];
+  assert.deepEqual([b.distance, b.hear, b.heardBy], [19, 'none', 'none']); // out of earshot both ways
+  assert.equal((await s.api.post(H + '/signal', { to: ben.id, kind: 'offer', data: {} }, ana.token)).status, 403);
+  // Sitting moves you to a free seat around the table; four people get four different seats.
+  await s.api.post(H + '/enter', {}, cal.token); await s.api.post(H + '/enter', {}, eli.token);
+  const seats = [];
+  for (const p of [ana, ben, cal, eli]) { await s.api.post(H + '/sit', { circle: 'lounge-left' }, p.token); seats.push(JSON.stringify((await view(p)).me)); }
+  assert.equal(new Set(seats).size, 4);
+  for (const seat of seats.map(JSON.parse)) assert.ok(Math.abs(Math.hypot(seat.x + 6.2, seat.z + 7.5) - 1.5) < .01);
+  // Ben is seated across the hall from where he stood, so he and Ana now hear each other.
+  assert.equal((await view(ana)).people.find(p => p.id === ben.id).hear, 'clear');
+  // Walking a step stays seated; walking out past the white line stands you up.
+  const a0 = (await view(ana)).me;
+  assert.equal((await s.api.post(H + '/move', { x: a0.x + .5, z: a0.z, yaw: 0 }, ana.token)).body.circle, 'lounge-left');
+  assert.equal((await s.api.post(H + '/move', { x: -6.2, z: -2, yaw: 0 }, ana.token)).body.circle, null);
+  assert.equal((await view(ana)).people.find(p => p.id === ben.id).hear, 'none');
+  // Following a friend puts you beside them.
+  await s.api.post(H + '/leave', {}, cal.token); await befriend(s, cal, ben);
+  await s.api.post(H + '/move', { x: 4, z: 4, yaw: 0 }, ben.token);
+  const c = (await s.api.post(H + '/enter', { follow: ben.id }, cal.token)).body.me;
+  assert.ok(Math.abs(Math.hypot(c.x - 4, c.z - 4) - 1.3) < .05);
+});

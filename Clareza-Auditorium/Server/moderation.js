@@ -97,13 +97,24 @@ module.exports = function moderation({ one, all, run, tx, newId, fail, now, limi
     return { strikes: active(user.id, orgId).length, of: STRIKES_TO_BAN, suspendedUntil: b ? b.until : 0,
       items: all('SELECT s.*, u.username AS by_name FROM strikes s LEFT JOIN users u ON u.id = s.by_id WHERE s.org_id = ? AND s.user_id = ? AND s.created_at > ? ORDER BY s.created_at DESC', orgId, user.id, now() - STRIKE_WINDOW_MS).map(strikeOut) };
   }
+  // Anyone can be reported, staff included. A report is read only by people ranked above the person it is about, so a
+  // teacher never reads reports about themselves or other teachers. Nobody in an organization ranks above its owner, so
+  // reports about an owner are kept for the platform's own review and shown to no one in the organization.
+  function reviewers(role) { return role === 'owner' ? 'platform' : role === 'enforcer' ? 'owner' : role === 'teacher' ? 'enforcers and owner' : 'staff'; }
+  function reportsFor(user, orgId) {
+    const mine = RANK[roleIn(user, orgId)];
+    if (mine < RANK.teacher) fail(403, 'Only staff can read reports.');
+    return all('SELECT r.id, r.reason, r.created_at AS createdAt, a.username AS reporter, b.username AS subject, b.id AS subjectId, m.role AS subjectRole FROM reports r JOIN users a ON a.id = r.reporter_id JOIN users b ON b.id = r.subject_id LEFT JOIN memberships m ON m.org_id = r.org_id AND m.user_id = r.subject_id WHERE r.org_id = ? ORDER BY r.created_at DESC LIMIT 500', orgId)
+      .filter(r => r.subjectId !== user.id && (RANK[r.subjectRole] || 0) < mine).slice(0, 200);
+  }
+
   // The staff view: who is suspended, recent strikes, and reports.
   function overview(user, orgId) {
     if (!staff(roleIn(user, orgId))) fail(403, 'Moderation is for staff.');
     return {
       suspended: all('SELECT b.id, b.until, b.reason, u.id AS userId, u.username FROM bans b JOIN users u ON u.id = b.user_id WHERE b.org_id = ? AND b.lifted_at IS NULL AND b.until > ? ORDER BY b.until', orgId, now()).map(b => ({ id: b.id, userId: b.userId, username: b.username, until: b.until, reason: b.reason })),
       strikes: all('SELECT s.*, u.username AS by_name, t.username AS target FROM strikes s LEFT JOIN users u ON u.id = s.by_id JOIN users t ON t.id = s.user_id WHERE s.org_id = ? AND s.created_at > ? ORDER BY s.created_at DESC LIMIT 200', orgId, now() - STRIKE_WINDOW_MS).map(r => ({ ...strikeOut(r), userId: r.user_id, username: r.target })),
-      reports: all('SELECT r.id, r.reason, r.created_at AS createdAt, a.username AS reporter, b.username AS subject, b.id AS subjectId FROM reports r JOIN users a ON a.id = r.reporter_id JOIN users b ON b.id = r.subject_id WHERE r.org_id = ? ORDER BY r.created_at DESC LIMIT 200', orgId),
+      reports: reportsFor(user, orgId),
     };
   }
   // The owner appoints enforcers and teachers. The owner's own rank cannot be changed here.
@@ -123,5 +134,5 @@ module.exports = function moderation({ one, all, run, tx, newId, fail, now, limi
   route('POST', '/v1/bans/:id/lift', c => lift(c.user, c.p.id));
   route('GET', '/v1/orgs/:org/standing', c => standing(c.user, c.p.org));
   route('GET', '/v1/orgs/:org/moderation', c => overview(c.user, c.p.org));
-  return { banned, assertFree, rank: role => RANK[role] || 0 };
+  return { banned, assertFree, rank: role => RANK[role] || 0, reportsFor, reviewers, roleOf };
 };

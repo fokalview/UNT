@@ -10,7 +10,16 @@
 //   group puts a person inside its circle: people in a circle hear each other, and nobody outside hears them.
 // - A class is never interrupted. A party can invite someone who is in class, and a leader can gather the party,
 //   but neither moves that person: the only way to be with them is to join their class, under the class's own rules.
-const CIRCLES = { 'lounge-left': 4, 'lounge-right': 4 }; // seating groups in the hall and their seats
+// Seating groups in the hall: seats, and where the table stands (metres, matching the Unity hall). The white line
+// around each one has a radius of 3.1 m; walking out past it stands you up.
+const CIRCLES = { 'lounge-left': { seats: 4, x: -6.2, z: -7.5 }, 'lounge-right': { seats: 4, x: 6.2, z: -7.5 } };
+const RING = 3.1, SEAT_RADIUS = 1.5;
+// Voices carry this far across the open floor. Clients fade a voice out over the last few metres, as it would in a large room.
+const EARSHOT = 18;
+// Where people can stand: the floor of the hall between its outer walls, short of the fountain basin at the far end.
+const BOUNDS = { x: [-15.5, 15.5], z: [-15.5, 13.2] };
+const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
+const round = v => Math.round(v * 100) / 100;
 const FRESH_MS = 90000;                                   // a person is "in the hall" while their client keeps checking in
 const PARTY_MAX = 8;
 
@@ -91,12 +100,16 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     if (reason.length < 3 || reason.length > 1000) fail(400, 'Say what happened in 3 to 1000 characters.');
     const org = one('SELECT m.org_id FROM memberships m JOIN memberships n ON n.org_id = m.org_id WHERE m.user_id = ? AND n.user_id = ?', user.id, p.id);
     run('INSERT INTO reports (id, reporter_id, subject_id, org_id, reason, created_at) VALUES (?,?,?,?,?,?)', newId(), user.id, p.id, org.org_id, reason, now());
-    return { reported: true };
+    return { reported: true, reviewedBy: mod.reviewers(mod.roleOf(p.id, org.org_id)) };
   }
-  function listReports(user, orgId) {
-    const role = roleIn(user, orgId); if (role === 'student') fail(403, 'Only staff can read reports.');
-    return { items: all('SELECT r.id, r.reason, r.created_at AS createdAt, a.username AS reporter, b.username AS subject FROM reports r JOIN users a ON a.id = r.reporter_id JOIN users b ON b.id = r.subject_id WHERE r.org_id = ? ORDER BY r.created_at DESC', orgId) };
+  // Reporting someone by name, for when they are not in front of you (a teacher, say).
+  function reportByName(user, orgId, body) {
+    roleIn(user, orgId);
+    const p = one('SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id WHERE lower(u.username) = ? AND m.org_id = ?', String(body.username || '').trim().toLowerCase(), orgId);
+    if (!p || p.id === user.id) fail(404, 'No one by that name in this organization.');
+    return report(user, p.id, body);
   }
+  function listReports(user, orgId) { return { items: mod.reportsFor(user, orgId) }; }
 
   // ---------- parties ----------
   const partyOf = id => one("SELECT p.* FROM parties p JOIN party_members m ON m.party_id = p.id WHERE m.user_id = ? AND m.state = 'member'", id);
@@ -185,7 +198,11 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     const observe = body.observe === true;
     if (observe && mod.rank(role) < mod.rank('enforcer')) fail(403, 'Only the owner and enforcers can observe.');
     const instance = observe && Number.isInteger(body.instance) && body.instance > 0 ? body.instance : chooseInstance(user, orgId, body.follow);
-    run('INSERT INTO hall_presence (user_id, org_id, instance, circle, seen_at, observer) VALUES (?,?,?,NULL,?,?) ON CONFLICT(user_id) DO UPDATE SET org_id = excluded.org_id, instance = excluded.instance, circle = NULL, seen_at = excluded.seen_at, observer = excluded.observer', user.id, orgId, instance, now(), observe ? 1 : 0);
+    // You arrive at the entrance, or beside the friend you followed.
+    const friend = body.follow ? inHall(String(body.follow)) : null;
+    let x = (Math.random() - .5) * 4, z = -14, yaw = 0;
+    if (friend && friend.instance === instance) { const a = Math.random() * Math.PI * 2; x = clamp(friend.x + Math.cos(a) * 1.3, BOUNDS.x); z = clamp(friend.z + Math.sin(a) * 1.3, BOUNDS.z); yaw = Math.atan2(friend.x - x, friend.z - z) * 180 / Math.PI; }
+    run('INSERT INTO hall_presence (user_id, org_id, instance, circle, seen_at, observer, x, z, yaw) VALUES (?,?,?,NULL,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET org_id = excluded.org_id, instance = excluded.instance, circle = NULL, seen_at = excluded.seen_at, observer = excluded.observer, x = excluded.x, z = excluded.z, yaw = excluded.yaw', user.id, orgId, instance, now(), observe ? 1 : 0, round(x), round(z), round(yaw));
     return hallState(user, orgId);
   }
   // The hall instances that have people in them, for staff choosing where to observe.
@@ -199,9 +216,22 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     if (other.observer) return me.circle ? 'none' : 'clear'; // and is heard like anyone standing on the open floor
     if (blocked(me.user_id, other.user_id)) return 'none';
     if (me.circle || other.circle) return me.circle && me.circle === other.circle ? 'clear' : 'none'; // a circle is private both ways
+    if (Math.hypot(me.x - other.x, me.z - other.z) > EARSHOT) return 'none';  // too far away to be heard
     if (open) return 'clear';
     const party = partyOf(me.user_id);
     return friends(me.user_id, other.user_id) || (party && one("SELECT 1 AS x FROM party_members WHERE party_id = ? AND user_id = ? AND state = 'member'", party.id, other.user_id)) ? 'clear' : 'none';
+  }
+  // Walking around. Positions are in metres on the hall floor; yaw is the facing, in degrees clockwise from the desk end.
+  function move(user, orgId, body) {
+    limit('move:' + user.id, 1200, 60000);
+    roleIn(user, orgId); mod.assertFree(user, orgId);
+    const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
+    const num = v => { if (typeof v !== 'number' || !Number.isFinite(v)) fail(400, 'x, z and yaw must be numbers.'); return v; };
+    const x = clamp(num(body.x), BOUNDS.x), z = clamp(num(body.z), BOUNDS.z), yaw = ((num(body.yaw) % 360) + 360) % 360;
+    let circle = me.circle;
+    if (circle && Math.hypot(x - CIRCLES[circle].x, z - CIRCLES[circle].z) > RING) circle = null; // walked out of the circle: stood up
+    run('UPDATE hall_presence SET x = ?, z = ?, yaw = ?, circle = ?, seen_at = ? WHERE user_id = ?', round(x), round(z), round(yaw), circle, now(), user.id);
+    return { x: round(x), z: round(z), yaw: round(yaw), circle };
   }
   function hallState(user, orgId) {
     roleIn(user, orgId);
@@ -212,9 +242,10 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     const { openTalk } = settings(orgId); const people = occupants(orgId, me.instance).filter(p => p.observer || me.observer || !blocked(user.id, p.user_id));
     const party = partyOf(user.id);
     return { instance: me.instance, capacity: hallCapacity, openTalk, circle: me.circle, observer: !!me.observer, observed: people.some(p => p.observer && p.user_id !== user.id),
+      me: { x: me.x, z: me.z, yaw: me.yaw }, earshot: EARSHOT, ring: RING,
       gather: party && party.gather_instance && party.gather_instance !== me.instance && party.leader_id !== user.id ? { instance: party.gather_instance } : null,
-      people: people.filter(p => p.user_id !== user.id).map(p => ({ id: p.user_id, username: p.username, circle: p.circle, observer: !!p.observer, friend: friends(user.id, p.user_id), hear: hears(me, p, openTalk), heardBy: hears(p, me, openTalk) })),
-      circles: Object.entries(CIRCLES).map(([id, seats]) => ({ id, seats, taken: people.filter(p => p.circle === id).length })) };
+      people: people.filter(p => p.user_id !== user.id).map(p => ({ id: p.user_id, username: p.username, circle: p.circle, observer: !!p.observer, friend: friends(user.id, p.user_id), x: p.x, z: p.z, yaw: p.yaw, distance: round(Math.hypot(p.x - me.x, p.z - me.z)), hear: hears(me, p, openTalk), heardBy: hears(p, me, openTalk) })),
+      circles: Object.entries(CIRCLES).map(([id, c]) => ({ id, seats: c.seats, x: c.x, z: c.z, taken: people.filter(p => p.circle === id).length })) };
   }
   function sit(user, orgId, body) {
     roleIn(user, orgId); mod.assertFree(user, orgId); const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
@@ -225,7 +256,12 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
       // A blocked person's circle is not one you can join, and yours is not one they can.
       const seated = occupants(orgId, me.instance).filter(p => p.circle === circle && p.user_id !== user.id);
       if (seated.some(p => blocked(user.id, p.user_id))) fail(409, 'Those seats are taken.');
-      if (seated.length >= CIRCLES[circle]) fail(409, 'Those seats are taken.');
+      if (seated.length >= CIRCLES[circle].seats) fail(409, 'Those seats are taken.');
+      // Sitting down takes you to a free seat around the table, facing it.
+      const c = CIRCLES[circle], seatOf = p => ((Math.round(Math.atan2(p.z - c.z, p.x - c.x) * 2 / Math.PI) % 4) + 4) % 4;
+      const taken = new Set(seated.map(seatOf)); let k = 0; while (taken.has(k) && k < 3) k++;
+      const a = k * Math.PI / 2, x = c.x + Math.cos(a) * SEAT_RADIUS, z = c.z + Math.sin(a) * SEAT_RADIUS;
+      run('UPDATE hall_presence SET x = ?, z = ?, yaw = ? WHERE user_id = ?', round(x), round(z), round(((Math.atan2(c.x - x, c.z - z) * 180 / Math.PI) + 360) % 360), user.id);
     }
     run('UPDATE hall_presence SET circle = ?, seen_at = ? WHERE user_id = ?', circle, now(), user.id);
     return hallState(user, orgId);
@@ -310,6 +346,7 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   route('POST', '/v1/users/:id/unblock', c => block(c.user, c.p.id, false));
   route('POST', '/v1/users/:id/report', c => report(c.user, c.p.id, c.body));
   route('GET', '/v1/orgs/:org/reports', c => listReports(c.user, c.p.org));
+  route('POST', '/v1/orgs/:org/report', c => reportByName(c.user, c.p.org, c.body));
   route('GET', '/v1/party', c => myParty(c.user));
   route('POST', '/v1/parties', c => createParty(c.user, c.body));
   route('POST', '/v1/parties/:id/invite', c => invite(c.user, c.p.id, c.body));
@@ -323,6 +360,7 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   route('POST', '/v1/orgs/:org/hall/leave', c => leaveHall(c.user));
   route('POST', '/v1/orgs/:org/hall/settings', c => setHall(c.user, c.p.org, c.body));
   route('GET', '/v1/orgs/:org/hall/instances', c => instances(c.user, c.p.org));
+  route('POST', '/v1/orgs/:org/hall/move', c => move(c.user, c.p.org, c.body));
   // Where browsers look for a way to reach each other. A TURN relay (needed on strict school networks) goes here too.
   route('GET', '/v1/voice/config', () => ({ iceServers }));
   route('POST', '/v1/orgs/:org/hall/signal', c => signal(c.user, c.p.org, c.body));

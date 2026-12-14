@@ -167,3 +167,23 @@ test('an existing database gains the enforcer rank without losing anyone', async
   assert.throws(() => db.prepare("UPDATE memberships SET role = 'king' WHERE user_id = 'u2'").run());
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE '%_old'").get().n, 0);
 });
+
+test('staff can be reported too, and a report is read only by people ranked above the person it is about', async t => {
+  const s = await start(); t.after(s.stop);
+  const { o, teacher, enforcer, ana } = await school(s); const other = await s.member(o, 'teacher');
+  const name = async who => (await s.api.get('/v1/me', who.token)).body.username;
+  const R = '/v1/orgs/' + o.org + '/report';
+  assert.equal((await s.api.post(R, { username: 'nobody', reason: 'Yelled at us' }, ana.token)).status, 404);
+  assert.equal((await s.api.post(R, { username: await name(ana), reason: 'Myself' }, ana.token)).status, 404);
+  assert.equal((await s.api.post(R, { username: await name(teacher), reason: 'Mocked a student in class' }, ana.token)).body.reviewedBy, 'enforcers and owner');
+  assert.equal((await s.api.post(R, { username: await name(enforcer), reason: 'Threatened a strike for no reason' }, ana.token)).body.reviewedBy, 'owner');
+  assert.equal((await s.api.post(R, { username: await name(o), reason: 'Ignores reports' }, teacher.token)).body.reviewedBy, 'platform');
+  assert.equal((await s.api.post('/v1/users/' + ana.id + '/report', { reason: 'Rude in the hall' }, teacher.token)).body.reviewedBy, 'staff');
+  const seen = async who => (await s.api.get('/v1/orgs/' + o.org + '/moderation', who.token)).body.reports.map(r => r.subject).sort();
+  assert.deepEqual(await seen(teacher), [await name(ana)]);                                   // not the report about themselves
+  assert.deepEqual(await seen(other), [await name(ana)]);                                     // nor about a fellow teacher
+  assert.deepEqual(await seen(enforcer), [await name(ana), await name(teacher)].sort());     // not about themselves
+  assert.deepEqual(await seen(o), [await name(ana), await name(enforcer), await name(teacher)].sort()); // never about the owner
+  assert.deepEqual((await s.api.get('/v1/orgs/' + o.org + '/reports', teacher.token)).body.items.map(r => r.subject), [await name(ana)]);
+  assert.equal((await s.api.get('/v1/orgs/' + o.org + '/reports', ana.token)).status, 403);
+});

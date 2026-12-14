@@ -115,7 +115,7 @@ function open(file) {
   addColumns('files', [['page_state', "TEXT NOT NULL DEFAULT 'none'"], ['page_count', 'INTEGER NOT NULL DEFAULT 0'], ['page_error', 'TEXT']]);
   addColumns('sessions', [['board_file', 'TEXT'], ['board_page', 'INTEGER NOT NULL DEFAULT 1']]);
   addColumns('orgs', [['hall_open_talk', 'INTEGER NOT NULL DEFAULT 1']]);
-  addColumns('hall_presence', [['observer', 'INTEGER NOT NULL DEFAULT 0']]);
+  addColumns('hall_presence', [['observer', 'INTEGER NOT NULL DEFAULT 0'], ['x', 'REAL NOT NULL DEFAULT 0'], ['z', 'REAL NOT NULL DEFAULT -14'], ['yaw', 'REAL NOT NULL DEFAULT 0']]);
   addColumns('sessions', [['mode', "TEXT NOT NULL DEFAULT 'class'"], ['party_id', 'TEXT'], ['capacity', 'INTEGER']]);
   // The enforcer rank came later. SQLite cannot change a CHECK in place, so an older table is copied into a new one with the wider rule.
   const widen = (table, from, to) => {
