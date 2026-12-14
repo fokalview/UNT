@@ -75,6 +75,23 @@ CREATE TABLE IF NOT EXISTS file_pages (
   PRIMARY KEY (file_id, page));
 CREATE TABLE IF NOT EXISTS session_files (
   session_id TEXT NOT NULL REFERENCES sessions(id), file_id TEXT NOT NULL, PRIMARY KEY (session_id, file_id));
+CREATE TABLE IF NOT EXISTS friendships (
+  user_a TEXT NOT NULL REFERENCES users(id), user_b TEXT NOT NULL REFERENCES users(id), requested_by TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending','accepted')), created_at INTEGER NOT NULL, PRIMARY KEY (user_a, user_b));
+CREATE TABLE IF NOT EXISTS blocks (
+  user_id TEXT NOT NULL REFERENCES users(id), blocked_id TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY (user_id, blocked_id));
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL REFERENCES users(id), subject_id TEXT NOT NULL REFERENCES users(id),
+  org_id TEXT NOT NULL REFERENCES orgs(id), reason TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS parties (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), leader_id TEXT NOT NULL REFERENCES users(id),
+  gather_instance INTEGER, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS party_members (
+  party_id TEXT NOT NULL REFERENCES parties(id), user_id TEXT NOT NULL REFERENCES users(id),
+  state TEXT NOT NULL CHECK (state IN ('invited','member')), invited_by TEXT NOT NULL, PRIMARY KEY (party_id, user_id));
+CREATE TABLE IF NOT EXISTS hall_presence (
+  user_id TEXT PRIMARY KEY REFERENCES users(id), org_id TEXT NOT NULL REFERENCES orgs(id), instance INTEGER NOT NULL,
+  circle TEXT, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
   kind TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued','running','ready','failed')),
@@ -90,6 +107,7 @@ function open(file) {
   addColumns('invites', [['id', 'TEXT'], ['label', 'TEXT'], ['created_at', 'INTEGER'], ['revoked', 'INTEGER NOT NULL DEFAULT 0']]);
   addColumns('files', [['page_state', "TEXT NOT NULL DEFAULT 'none'"], ['page_count', 'INTEGER NOT NULL DEFAULT 0'], ['page_error', 'TEXT']]);
   addColumns('sessions', [['board_file', 'TEXT'], ['board_page', 'INTEGER NOT NULL DEFAULT 1']]);
+  addColumns('orgs', [['hall_open_talk', 'INTEGER NOT NULL DEFAULT 1']]);
   db.exec('UPDATE invites SET id = lower(hex(randomblob(16))) WHERE id IS NULL');
   return db;
 }

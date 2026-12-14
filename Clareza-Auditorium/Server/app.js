@@ -748,6 +748,7 @@ function createApp(options = {}) {
   route('POST', '/v1/files/:id/lesson', c => lessonFromFile(c.user, c.p.id, c.body));
   route('POST', '/v1/orgs/:org/jobs', c => createJob(c.user, c.p.org, c.body));
   route('GET', '/v1/jobs/:id', c => getJob(c.user, c.p.id));
+  require('./social')({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, hallCapacity: options.hallCapacity });
 
   // Student view (/student, also / and /watch), teacher view (/teacher) and the lobby board (/lobby).
   const pages = { '/': 'watch.html', '/watch': 'watch.html', '/student': 'watch.html', '/teacher': 'teacher.html', '/lobby': 'lobby.html', '/dashboard': 'dashboard.html' };

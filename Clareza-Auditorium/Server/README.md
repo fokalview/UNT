@@ -135,6 +135,14 @@ No video is stored.
   join codes are stored as SHA-256 hashes. Login, registration, invite and join attempts are rate limited.
 - Requests carrying a foreign `Origin` are refused for anything but `GET`; no CORS headers are sent.
 
+### Friends, parties and the hall (`social.js`)
+
+- **Friends** exist only between people who share an organization, and both must agree. Asking for someone who does not exist, is in no shared organization, or is blocked gives the same answer. Only friends see where you are.
+- **Block** removes the friendship, hides each person from the other in the hall, and takes the non-leader out of a shared party. **Report** stores a reason that only the organization's teachers and owner can read.
+- **The hall** has numbered instances per organization (24 people each by default). A party arrives in the instance most of it is in; a friend can be followed into theirs if there is room. A person counts as in the hall while their client checked in within the last 90 seconds.
+- **Who hears whom**: on the open floor everyone hears everyone, unless the owner turns open talk off, in which case only friends and party members do. Sitting at a seating group (`lounge-left`, `lounge-right`, four seats each) puts a person in its private circle: people in the same circle hear each other and nobody else hears them or is heard by them. The hall state gives `hear: clear | none` for each person; this is the rule a voice service must follow. No voice service exists yet.
+- **A class is never interrupted.** Inviting someone in class to a party, or gathering the party, does not move them: the answer names who is in class. `POST /v1/friends/:id/join` takes you into a friend's hall instance, or into their class if the class's own rules let you in (an invite-only class still needs its code).
+
 ## Routes
 
 All bodies are JSON. All routes except register, login, `/health` and the two pages need
@@ -238,6 +246,9 @@ Not verified in that original API-only run (see the Stage 1 report for subsequen
   check before upgrading.
 
 ## Not done
+
+- Voice chat. The server decides who may hear whom, but nothing carries audio yet, and the Unity hall shows the private circles without being connected to this service.
+- Moderation tools beyond block and report: no mute, no removal from the hall, no report review screen.
 
 - The Unity client still calls the local service. Pointing it here is the next stage
   (an API client class, organization picker, join and replay screens).

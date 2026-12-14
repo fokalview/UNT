@@ -25,7 +25,7 @@ namespace Clareza
         const float Rise = 4f;     // vault height above that
         const string Dir = "Assets/Clareza/Lobby";
 
-        static Transform root; static Material cream, green, brass, plaster, dark, glass, sky, water, lamp, screen, floorDark, lettering;
+        static Transform root; static Material cream, green, brass, plaster, dark, glass, sky, water, lamp, screen, floorDark, lettering, line;
 
         public static string Create()
         {
@@ -46,6 +46,7 @@ namespace Clareza
             water = Clear(Mat("Water", new Color(.80f, .90f, .92f, .45f), 0f, .97f));
             sky = Glow(Mat("SkyGlass", new Color(.80f, .88f, 1f), 0f, .5f), new Color(.80f, .88f, 1f) * 2.2f);
             lamp = Glow(Mat("LampGlass", new Color(1f, .86f, .62f), 0f, .5f), new Color(1f, .80f, .52f) * 3.5f);
+            line = Glow(Mat("PrivacyLine", new Color(.96f, .96f, .94f), 0f, .4f), new Color(1f, 1f, .97f) * .9f);
             screen = Glow(Mat("KioskScreen", new Color(.05f, .22f, .16f), 0f, .9f), new Color(.10f, .55f, .38f) * 1.2f);
 
             Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); People(); Light();
@@ -339,6 +340,9 @@ namespace Clareza
             {
                 // A lounge group on each side of the nave, near the entrance.
                 var table = new Vector3(side * 6.2f, 0, -7.5f);
+                // The white line on the floor around a seating group marks its private circle: people seated inside it
+                // hear each other and are not heard outside it. The server's ids for these are lounge-left and lounge-right.
+                var ring = Shape(side < 0 ? "Private circle lounge-left" : "Private circle lounge-right", Ring(3.1f, .07f), line, false); ring.transform.position = table + Vector3.up * .012f;
                 Model("coffee_table_round_01", table, 0, .42f);
                 Model("sofa_03", table + new Vector3(side * 1.9f, 0, 0), side > 0 ? 90 : -90, .82f);
                 foreach (float dz in new[] { -1.7f, 1.7f }) { var seat = table + new Vector3(side * -.5f, 0, dz); Model("modern_arm_chair_01", seat, Quaternion.LookRotation(seat - table).eulerAngles.y, .8f); }
@@ -347,6 +351,15 @@ namespace Clareza
                 foreach (float z in new[] { -12f, -4f, 4f, 12f }) Model(k++ % 2 == 0 ? "potted_plant_01" : "potted_plant_02", new Vector3(side * 8.7f, 0, z), z * 40f, 1.9f);
                 Model("potted_plant_04", new Vector3(side * 6.4f, 0, 14.2f), side * 30f, 2.3f);
             }
+        }
+
+        // A flat ring lying on the floor.
+        static Mesh Ring(float radius, float width)
+        {
+            const int n = 96; var v = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            for (int i = 0; i <= n; i++) { float a = 2 * Mathf.PI * i / n; var d = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)); v.Add(d * (radius - width / 2)); v.Add(d * (radius + width / 2)); uv.Add(new Vector2(i, 0)); uv.Add(new Vector2(i, 1)); }
+            for (int i = 0; i < n; i++) { int k = i * 2; t.AddRange(new[] { k, k + 2, k + 1, k + 1, k + 2, k + 3 }); }
+            var m = new Mesh(); m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); return m;
         }
 
         static readonly Dictionary<string, Material> dressed = new Dictionary<string, Material>();

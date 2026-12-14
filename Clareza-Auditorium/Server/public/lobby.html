@@ -39,6 +39,10 @@
   .desk [role=tab][aria-selected=true] { background:#27543f; border-color:var(--brass); }
   .desk [role=tabpanel] { border-left:2px solid var(--vein); padding-left:20px; min-height:150px; }
   .badge { display:inline-block; border:1px solid var(--open); color:var(--open); padding:2px 10px; font:600 .75rem system-ui, sans-serif; letter-spacing:.08em; }
+  .people { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:22px; }
+  .people h3 { margin:0 0 8px; font:600 1rem system-ui, "Segoe UI", sans-serif; color:var(--brass); }
+  .people ul { list-style:none; margin:0; padding:0; } .people li { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:7px 0; border-bottom:1px solid #ffffff14; }
+  .people li span.grow { flex:1; min-width:120px; } .people li button { padding:5px 10px; font-size:.82rem; }
   @media (max-width:640px) { .desk { grid-template-columns:1fr; } .desk [role=tabpanel] { border-left:0; padding-left:0; } table { font-size:.95rem; letter-spacing:.06em; } }
   [hidden] { display:none !important; }
 </style>
@@ -76,6 +80,31 @@
         <div><label for="capacity">Seats</label><input id="capacity" type="number" min="1" max="500" value="30"></div>
       </div>
       <div class="row"><button id="add">Add to the board</button><span class="muted">Create and publish lessons in the <a href="/teacher" style="color:var(--brass)">teacher view</a>.</span></div>
+    </section>
+
+    <section style="margin-top:26px" aria-labelledby="peopleTitle">
+      <h2 id="peopleTitle">People</h2>
+      <div class="people">
+        <div>
+          <h3>The hall</h3>
+          <div class="row" style="margin-top:0"><button id="hallEnter">Enter the hall</button><button id="hallLeave" hidden>Leave</button><span id="hallWhere" class="muted"></span></div>
+          <div class="row" id="seats" hidden></div>
+          <ul id="hallPeople" aria-label="People in this hall"></ul>
+          <p class="muted" id="hallNote">On the open floor anyone can talk to anyone. Sit at a lounge to talk privately: only the people seated with you hear you.</p>
+        </div>
+        <div>
+          <h3>Friends</h3>
+          <div class="row" style="margin-top:0"><input id="friendName" aria-label="Username to add as a friend" placeholder="Username" maxlength="40" style="max-width:180px"><button id="friendAdd">Add friend</button></div>
+          <ul id="friendList" aria-label="Friends"></ul>
+        </div>
+        <div>
+          <h3>Party</h3>
+          <div class="row" style="margin-top:0"><button id="partyNew">Start a party</button><button id="partyGather" hidden>Gather in my hall</button><button id="partyLeave" hidden>Leave party</button></div>
+          <ul id="partyList" aria-label="Party members"></ul>
+          <ul id="partyInvites" aria-label="Party invitations"></ul>
+          <p class="muted">A party arrives in the same hall. Someone in class stays in class: join their class to be with them.</p>
+        </div>
+      </div>
     </section>
 
     <section style="margin-top:26px" aria-labelledby="deskTitle">
@@ -128,6 +157,42 @@ function render(items) {
   $('rows').replaceChildren(...rows);
 }
 async function refresh() { render((await api('GET', '/v1/orgs/' + org() + '/schedule')).items); }
+// ---------- people: the hall, friends and the party ----------
+let inHall = false, party = null;
+const item = (text, ...buttons) => { const li = document.createElement('li'), span = document.createElement('span'); span.className = 'grow'; span.textContent = text; li.append(span, ...buttons); return li; };
+const act = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = guard(async () => { await fn(); await people(); }); return b; };
+const whereText = w => !w ? '' : w.place === 'hall' ? 'in hall ' + w.instance + (w.inCircle ? ', in a private circle' : '') : w.place === 'class' ? 'in class: ' + w.title : 'offline';
+const HEAR = { clear: 'you can talk', none: 'cannot hear you' };
+async function people() {
+  const H = '/v1/orgs/' + org() + '/hall';
+  let hall = null; if (inHall) { try { hall = await api('GET', H); } catch (e) { inHall = false; } }
+  $('hallEnter').hidden = !!hall; $('hallLeave').hidden = !hall; $('seats').hidden = !hall;
+  $('hallWhere').textContent = hall ? 'Hall ' + hall.instance + ' · ' + (hall.people.length + 1) + ' of ' + hall.capacity + (hall.circle ? ' · seated, private' : hall.openTalk ? ' · open floor' : ' · open floor (friends and party only)') : 'You are not in the hall.';
+  $('hallPeople').replaceChildren(...(hall ? hall.people.map(p => item(p.username + (p.friend ? ' (friend)' : '') + ' — ' + (p.circle ? 'seated' : 'open floor') + ', ' + HEAR[p.hear],
+    act('Report', async () => { const reason = prompt('What happened?'); if (reason) { await api('POST', '/v1/users/' + p.id + '/report', { reason }); say('Reported to your organization\'s staff.'); } }),
+    act('Block', () => api('POST', '/v1/users/' + p.id + '/block', {})))) : []));
+  if (hall) $('seats').replaceChildren(...hall.circles.map(c => act((hall.circle === c.id ? 'Stand up from ' : 'Sit at ') + c.id.replace('-', ' ') + ' (' + c.taken + '/' + c.seats + ')', () => api('POST', H + '/sit', { circle: hall.circle === c.id ? null : c.id }))));
+  if (hall && hall.gather) say('Your party is gathering in hall ' + hall.gather.instance + '. Leave and enter again to join them.');
+
+  const friends = (await api('GET', '/v1/friends')).items; party = (await api('GET', '/v1/party'));
+  $('friendList').replaceChildren(...friends.map(f => f.state === 'incoming' ? item(f.username + ' wants to be friends', act('Accept', () => api('POST', '/v1/friends/' + f.id + '/accept', {})), act('Decline', () => api('POST', '/v1/friends/' + f.id + '/remove', {})))
+    : f.state === 'outgoing' ? item(f.username + ' — request sent', act('Cancel', () => api('POST', '/v1/friends/' + f.id + '/remove', {})))
+    : item(f.username + ' — ' + whereText(f.where),
+        ...(f.where.place === 'offline' ? [] : [act(f.where.place === 'class' ? 'Join their class' : 'Join them', async () => { const r = await api('POST', '/v1/friends/' + f.id + '/join', {}); inHall = r.place === 'hall'; say(r.place === 'class' ? 'You joined ' + r.title + '. Open the student page to take part.' : 'You are in hall ' + r.hall.instance + ' with ' + f.username + '.'); })]),
+        ...(party.party && party.party.orgId === org() ? [act('Invite to party', async () => { const r = await api('POST', '/v1/parties/' + party.party.id + '/invite', { userId: f.id }); say(r.where.place === 'class' ? f.username + ' is in class. They will see the invitation when they come out.' : 'Invitation sent.'); })] : []),
+        act('Remove', () => api('POST', '/v1/friends/' + f.id + '/remove', {})))));
+  const p = party.party;
+  $('partyNew').hidden = !!p; $('partyLeave').hidden = !p; $('partyGather').hidden = !p || p.leaderId !== me.id;
+  $('partyList').replaceChildren(...(p ? [...p.members.map(m => item(m.username + (m.leader ? ' (leader)' : '') + ' — ' + whereText(m.where))), ...p.invited.map(m => item(m.username + ' — invited'))] : []));
+  $('partyInvites').replaceChildren(...party.invites.map(i => item('Party invitation from ' + i.fromName, act('Join', () => api('POST', '/v1/parties/' + i.id + '/accept', {})), act('Decline', () => api('POST', '/v1/parties/' + i.id + '/decline', {})))));
+}
+$('hallEnter').onclick = guard(async () => { await api('POST', '/v1/orgs/' + org() + '/hall/enter', {}); inHall = true; await people(); });
+$('hallLeave').onclick = guard(async () => { await api('POST', '/v1/orgs/' + org() + '/hall/leave', {}); inHall = false; await people(); });
+$('friendAdd').onclick = guard(async () => { const r = await api('POST', '/v1/friends/request', { username: $('friendName').value }); $('friendName').value = ''; say(r.state === 'friend' ? 'You and ' + r.username + ' are now friends.' : 'Request sent to ' + r.username + '.'); await people(); });
+$('partyNew').onclick = guard(async () => { await api('POST', '/v1/parties', { orgId: org() }); await people(); });
+$('partyLeave').onclick = guard(async () => { await api('POST', '/v1/parties/' + party.party.id + '/leave', {}); await people(); });
+$('partyGather').onclick = guard(async () => { const g = await api('POST', '/v1/parties/' + party.party.id + '/gather', {}); say('Called ' + (g.called.map(m => m.username).join(', ') || 'no one') + ' to hall ' + g.instance + '.' + (g.inClass.length ? ' In class and not moved: ' + g.inClass.map(m => m.username + ' (' + m.title + ')').join(', ') + '.' : '')); await people(); });
+
 async function enterOrg() {
   $('plan').hidden = !canTeach();
   if (canTeach()) {
@@ -135,7 +200,7 @@ async function enterOrg() {
     $('lesson').replaceChildren(...lessons.map(l => { const o = document.createElement('option'); o.value = l.id; o.textContent = l.title + ' (v' + l.version + ')'; return o; }));
     $('add').disabled = !lessons.length;
   }
-  await refresh();
+  await refresh(); await people();
 }
 $('login').onclick = guard(async () => {
   const r = await api('POST', '/v1/auth/login', { username: $('username').value, password: $('password').value });
@@ -146,7 +211,7 @@ $('login').onclick = guard(async () => {
   $('orgRow').hidden = me.memberships.length < 2;
   $('signin').hidden = true; $('hall').hidden = false;
   await enterOrg();
-  clearInterval(timer); timer = setInterval(() => refresh().catch(e => say(e.message)), 15000);
+  clearInterval(timer); timer = setInterval(() => refresh().then(people).catch(e => say(e.message)), 15000);
 });
 $('password').onkeydown = e => { if (e.key === 'Enter') $('login').click(); };
 $('org').onchange = guard(enterOrg);
