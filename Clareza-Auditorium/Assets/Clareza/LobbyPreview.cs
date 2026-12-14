@@ -24,7 +24,11 @@ namespace Clareza
         {
             eye = new GameObject("Clareza Visitor").AddComponent<Camera>(); eye.tag = "MainCamera";
             eye.gameObject.AddComponent<AudioListener>();
-            eye.gameObject.AddComponent<HallAmbience>(); // beside the listener, so it is heard everywhere in the hall
+            eye.gameObject.AddComponent<HallAmbience>(); // the room tone, beside the listener, so it is heard everywhere in the hall
+            // The chatter comes from places in the room instead: under each gallery and near the desk. The stone hall adds its echo.
+            HallAmbience.Spread = 0f;
+            HallMurmur.At(new Vector3(-13f, 1.6f, 2f), 11, 2.2f); HallMurmur.At(new Vector3(13f, 1.6f, -4f), 23, 2.2f); HallMurmur.At(new Vector3(4f, 1.6f, 9f), 37, 1.8f);
+            var echo = new GameObject("Hall echo").AddComponent<AudioReverbZone>(); echo.reverbPreset = AudioReverbPreset.Auditorium; echo.minDistance = 30f; echo.maxDistance = 45f;
             eye.nearClipPlane = 0.08f; eye.farClipPlane = 200; eye.fieldOfView = 62;
             VisualQuality.Target = eye; VisualQuality.Clean = true;
             if (body != null) bodyParts = body.GetComponentsInChildren<Renderer>();
@@ -65,6 +69,14 @@ namespace Clareza
             if (Input.GetKeyDown(KeyCode.Escape)) Application.Quit();
         }
 
+        // Loudness at each ear over about a second, with the room tone left in (it is the same in both ears).
+        IEnumerator Ears(float[] result)
+        {
+            var l = new float[2048]; var r = new float[2048]; double sl = 0, sr = 0; int n = 0;
+            for (int k = 0; k < 12; k++) { AudioListener.GetOutputData(l, 0); AudioListener.GetOutputData(r, 1); for (int i = 0; i < l.Length; i++) { sl += l[i] * l[i]; sr += r[i] * r[i]; n++; } yield return new WaitForSeconds(.09f); }
+            result[0] = (float)System.Math.Sqrt(sl / n); result[1] = (float)System.Math.Sqrt(sr / n);
+        }
+
         IEnumerator Pictures()
         {
             string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Evidence"); Directory.CreateDirectory(dir);
@@ -94,6 +106,13 @@ namespace Clareza
             // What is actually reaching the speakers: loudness over about a second, and the loudest moment.
             var buf = new float[4096]; double sum = 0; float peak = 0; int count = 0;
             for (int k = 0; k < 12; k++) { AudioListener.GetOutputData(buf, 0); foreach (var v in buf) { sum += v * v; peak = Mathf.Max(peak, Mathf.Abs(v)); count++; } yield return new WaitForSeconds(.09f); }
+            // Direction check: stand in the middle facing the desk, then turn round. The chatter under the left gallery
+            // must be louder in the left ear, then in the right.
+            third = false; Look(new Vector3(-6f, EyeHeight, 2f), new Vector3(-6f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
+            var ears = new float[2]; yield return StartCoroutine(Ears(ears)); float facingL = ears[0], facingR = ears[1];
+            Look(new Vector3(-6f, EyeHeight, 2f), new Vector3(-6f, EyeHeight, -20f)); yield return new WaitForSeconds(.6f);
+            yield return StartCoroutine(Ears(ears));
+            Debug.Log("HALL_SOUND_DIRECTION facing-desk left=" + facingL.ToString("0.0000") + " right=" + facingR.ToString("0.0000") + " turned-round left=" + ears[0].ToString("0.0000") + " right=" + ears[1].ToString("0.0000"));
             Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (white noise alone at 10% is rms 0.0577)");
             Debug.Log("HALL_PICTURES_SAVED");
             Application.Quit();

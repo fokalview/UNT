@@ -11,8 +11,10 @@ namespace Clareza
         public const string Key = "Clareza.Ambience";
         public const float NoiseLevel = 0.10f;   // the white noise track: 10% of full volume
         public const float MurmurLevel = 0.06f;  // distant voices sit below the noise
+        public static float Spread = 1f;          // how much of the murmur comes from everywhere at once; 0 when the hall places it in the room
         const int Voices = 7;
 
+        public static bool On = true;            // the hall's murmuring groups follow the same switch
         volatile bool on; float fade;            // fade avoids a click when the sound starts or stops
         float rate = 48000f; System.Random random = new System.Random(7);
         float soft;                              // the noise, with its harshest hiss taken off
@@ -23,7 +25,7 @@ namespace Clareza
 
         void Awake()
         {
-            rate = AudioSettings.outputSampleRate; on = PlayerPrefs.GetInt(Key, 1) == 1;
+            rate = AudioSettings.outputSampleRate; on = On = PlayerPrefs.GetInt(Key, 1) == 1;
             for (int i = 0; i < Voices; i++)
             {
                 // Each voice is noise shaped around the pitch range where speech carries, rising and falling at the pace of syllables.
@@ -34,7 +36,7 @@ namespace Clareza
 
         void Update()
         {
-            if (Input.GetKeyDown(KeyCode.M)) { on = !on; PlayerPrefs.SetInt(Key, on ? 1 : 0); PlayerPrefs.Save(); Debug.Log("HALL_SOUND on=" + on); }
+            if (Input.GetKeyDown(KeyCode.M)) { on = !on; On = on; PlayerPrefs.SetInt(Key, on ? 1 : 0); PlayerPrefs.Save(); Debug.Log("HALL_SOUND on=" + on); }
         }
 
         float Noise() { return (float)(random.NextDouble() * 2.0 - 1.0); }
@@ -58,7 +60,7 @@ namespace Clareza
                 murmurL1 += (left - murmurL1) * muffle; murmurL2 += (murmurL1 - murmurL2) * muffle;
                 murmurR1 += (right - murmurR1) * muffle; murmurR2 += (murmurR1 - murmurR2) * muffle;
                 float bed = soft * NoiseLevel * 1.53f; // the smoothing takes level off; this makes it as loud as plain white noise at 10%
-                float l = (bed + murmurL2 * MurmurLevel * 16f) * fade, r = (bed + murmurR2 * MurmurLevel * 16f) * fade;
+                float l = (bed + murmurL2 * MurmurLevel * 16f * Spread) * fade, r = (bed + murmurR2 * MurmurLevel * 16f * Spread) * fade;
                 if (channels == 1) data[n] += (l + r) * .5f;
                 else { data[n] += l; data[n + 1] += r; }
             }
