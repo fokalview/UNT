@@ -25,7 +25,7 @@ namespace Clareza
         const float Rise = 4f;     // vault height above that
         const string Dir = "Assets/Clareza/Lobby";
 
-        static Transform root; static Material cream, green, brass, plaster, dark, glass, sky, water, lamp, screen, floorDark;
+        static Transform root; static Material cream, green, brass, plaster, dark, glass, sky, water, lamp, screen, floorDark, lettering;
 
         public static string Create()
         {
@@ -40,13 +40,15 @@ namespace Clareza
             brass = Mat("Brass", new Color(.83f, .62f, .30f), 1f, .78f);
             plaster = Mat("Plaster", new Color(.95f, .92f, .86f), 0f, .18f, tex + "white_plaster_02", 2.5f);
             dark = Mat("BoardBlack", new Color(.03f, .03f, .035f), 0f, .35f);
+            var textShader = Shader.Find("Clareza/HallText");
+            if (textShader != null) { AssetDatabase.DeleteAsset(Dir + "/Lettering.mat"); lettering = new Material(textShader); AssetDatabase.CreateAsset(lettering, Dir + "/Lettering.mat"); } else lettering = null;
             glass = Clear(Mat("Glass", new Color(.75f, .85f, .88f, .18f), 0f, .96f));
             water = Clear(Mat("Water", new Color(.80f, .90f, .92f, .45f), 0f, .97f));
             sky = Glow(Mat("SkyGlass", new Color(.80f, .88f, 1f), 0f, .5f), new Color(.80f, .88f, 1f) * 2.2f);
             lamp = Glow(Mat("LampGlass", new Color(1f, .86f, .62f), 0f, .5f), new Color(1f, .80f, .52f) * 3.5f);
             screen = Glow(Mat("KioskScreen", new Color(.05f, .22f, .16f), 0f, .9f), new Color(.10f, .55f, .38f) * 1.2f);
 
-            Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); Light();
+            Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); People(); Light();
 
             new GameObject("Hall visitor").AddComponent<LobbyPreview>();
             UrpSetup.AddQuality();
@@ -123,7 +125,7 @@ namespace Clareza
         static void Text(string name, string text, Vector3 pos, float yaw, float size, Color color)
         {
             var g = new GameObject(name); g.transform.SetParent(root, false); g.transform.position = pos; g.transform.rotation = Quaternion.Euler(0, yaw, 0);
-            var t = g.AddComponent<HallText>(); t.text = text; t.size = size; t.color = color;
+            var t = g.AddComponent<HallText>(); t.text = text; t.size = size; t.color = color; t.surface = lettering;
         }
         static Vector3 Arc(float t, float z) { return new Vector3(Nave * Mathf.Cos(t), Spring + Rise * Mathf.Sin(t), z); }
 
@@ -293,7 +295,7 @@ namespace Clareza
         static void TextLeft(string name, string text, Vector3 pos, Color color)
         {
             var g = new GameObject(name); g.transform.SetParent(root, false); g.transform.position = pos;
-            var t = g.AddComponent<HallText>(); t.text = text; t.size = .04f; t.color = color; t.anchor = TextAnchor.MiddleLeft;
+            var t = g.AddComponent<HallText>(); t.text = text; t.size = .04f; t.color = color; t.anchor = TextAnchor.MiddleLeft; t.surface = lettering;
         }
 
         static void Desk()
@@ -418,6 +420,70 @@ namespace Clareza
             Object.DestroyImmediate(c); Object.DestroyImmediate(a); return output;
         }
 
+        // ---- people (Microsoft Rocketbox avatars, MIT licence) ----
+        static void People()
+        {
+            try
+            {
+                Person("Female_Adult_01", "f_gestic_talk_neutral_01", new Vector3(-.6f, 0, 5.7f), 180, 1.68f);   // the guide, behind the desk
+                Person("Male_Adult_06", "m_idle_breathe_01", new Vector3(1.5f, 0, 2.9f), 0, 1.80f);              // a visitor at the desk
+                Person("Female_Adult_05", "f_idle_breathe_01", new Vector3(-4.6f, 0, -6.0f), 115, 1.66f);         // two people talking by the lounge
+                Person("Male_Adult_01", "m_gestic_talk_neutral_01", new Vector3(-3.5f, 0, -6.6f), -65, 1.78f);
+            }
+            catch (System.Exception e) { Debug.LogWarning("HALL_PEOPLE failed: " + e.Message); }
+        }
+
+        static bool Legacy(string path)
+        {
+            var mi = AssetImporter.GetAtPath(path) as ModelImporter; if (mi == null) return false;
+            if (mi.animationType != ModelImporterAnimationType.Legacy) { mi.animationType = ModelImporterAnimationType.Legacy; mi.SaveAndReimport(); }
+            return true;
+        }
+
+        static void Person(string name, string motion, Vector3 pos, float yaw, float height)
+        {
+            string dir = "Assets/Rocketbox/Avatars/" + name, fbx = dir + "/" + name + ".fbx", move = "Assets/Rocketbox/Animations/" + motion + ".fbx";
+            if (!Legacy(fbx)) { Debug.LogWarning("HALL_PERSON missing " + name); return; }
+            var holder = new GameObject(name); holder.transform.SetParent(root, false);
+            var inst = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(fbx)); inst.transform.SetParent(holder.transform, false);
+            var rs = inst.GetComponentsInChildren<Renderer>(); if (rs.Length == 0) return;
+            // Skin, clothes and hair pictures sit beside the model; hair and lashes are cut out by their transparency.
+            foreach (var r in rs)
+            {
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    string n = mats[i] != null ? mats[i].name.ToLowerInvariant() : ""; string kind = n.Contains("opacity") ? "opacity" : n.Contains("head") ? "head" : "body";
+                    string colour = Directory.GetFiles(dir + "/Textures", "*_" + kind + "_color.tga").FirstOrDefault(); if (colour == null) continue;
+                    string key = name + "_" + kind;
+                    if (!dressed.ContainsKey(key) || dressed[key] == null)
+                    {
+                        var m = Lit.New(Color.white, kind == "opacity" ? .35f : .22f); m.SetColor("_BaseColor", Color.white);
+                        m.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(colour.Replace('\\', '/')));
+                        string relief = Directory.GetFiles(dir + "/Textures", "*_" + kind + "_normal.tga").FirstOrDefault();
+                        if (relief != null) { var nm = Relief(relief.Replace('\\', '/')); if (nm != null) { m.SetTexture("_BumpMap", nm); m.EnableKeyword("_NORMALMAP"); } }
+                        if (kind == "opacity") { m.SetFloat("_AlphaClip", 1f); m.SetFloat("_Cutoff", .35f); m.EnableKeyword("_ALPHATEST_ON"); m.SetFloat("_Cull", 0f); m.renderQueue = (int)RenderQueue.AlphaTest; m.SetOverrideTag("RenderType", "TransparentCutout"); }
+                        string path = Dir + "/" + key + ".mat"; AssetDatabase.DeleteAsset(path); AssetDatabase.CreateAsset(m, path); dressed[key] = m;
+                    }
+                    mats[i] = dressed[key];
+                }
+                r.sharedMaterials = mats;
+                var skin = r as SkinnedMeshRenderer; if (skin != null) skin.updateWhenOffscreen = true;
+            }
+            var b = rs[0].bounds; foreach (var r in rs) b.Encapsulate(r.bounds);
+            Vector3 original = b.size;
+            holder.transform.localScale = Vector3.one * (height / Mathf.Max(.001f, b.size.y)); holder.transform.rotation = Quaternion.Euler(0, yaw, 0);
+            b = rs[0].bounds; foreach (var r in rs) b.Encapsulate(r.bounds);
+            holder.transform.position = pos - new Vector3(b.center.x, b.min.y, b.center.z);
+            AnimationClip clip = Legacy(move) ? AssetDatabase.LoadAllAssetsAtPath(move).OfType<AnimationClip>().FirstOrDefault(c => !c.name.StartsWith("__preview")) : null;
+            if (clip != null)
+            {
+                var a = inst.GetComponent<Animation>(); if (a == null) a = inst.AddComponent<Animation>();
+                a.AddClip(clip, clip.name); a.clip = clip; a.playAutomatically = true; a.wrapMode = WrapMode.Loop; a.cullingType = AnimationCullingType.AlwaysAnimate;
+            }
+            Debug.Log("HALL_PERSON " + name + " original=" + original + " motion=" + (clip != null ? clip.name + ":" + clip.length.ToString("0.0") + "s" : "none") + " parts=" + string.Join(",", rs.Select(r => r.name + "[" + string.Join("|", r.sharedMaterials.Select(m => m != null ? m.name : "none")) + "]")));
+        }
+
         static void Light()
         {
             var sun = new GameObject("Hall daylight").AddComponent<Light>(); sun.transform.SetParent(root, false);
@@ -425,7 +491,7 @@ namespace Clareza
             sun.transform.rotation = Quaternion.Euler(22f, -68f, 0f); // low morning sun, so it clears the gallery and reaches the nave floor
             RenderSettings.sun = sun;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(.52f, .56f, .62f); RenderSettings.ambientEquatorColor = new Color(.44f, .41f, .37f); RenderSettings.ambientGroundColor = new Color(.30f, .26f, .22f);
+            RenderSettings.ambientSkyColor = new Color(.66f, .69f, .74f); RenderSettings.ambientEquatorColor = new Color(.60f, .57f, .52f); RenderSettings.ambientGroundColor = new Color(.52f, .47f, .41f); // the ground value stands in for light bounced up off the floor onto the vault
         }
     }
 }

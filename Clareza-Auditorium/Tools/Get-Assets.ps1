@@ -21,3 +21,19 @@ foreach ($id in 'potted_plant_01', 'potted_plant_02', 'potted_plant_04', 'modern
   }
 }
 "Poly Haven assets: {0:N1} MB in {1}" -f ((Get-ChildItem $root -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $root
+
+# People: four avatars and six motions from the Microsoft Rocketbox library (MIT licence), into Assets/Rocketbox.
+# Only the files named here are fetched; the whole library is several gigabytes.
+$src = Join-Path $env:TEMP 'rocketbox-src'
+if (-not (Test-Path $src)) { git clone -q --filter=blob:none --no-checkout --depth 1 https://github.com/microsoft/Microsoft-Rocketbox.git $src }
+$av = 'Female_Adult_01', 'Female_Adult_05', 'Male_Adult_01', 'Male_Adult_06'
+$an = 'f_idle_breathe_01', 'f_gestic_talk_neutral_01', 'f_sit_chair_breathe_01', 'm_idle_breathe_01', 'm_gestic_talk_neutral_01', 'm_sit_chair_breathe_01'
+$paths = @('/LICENSE.md') + ($av | ForEach-Object { "/Assets/Avatars/Adults/$_/Export/$_.fbx"; "/Assets/Avatars/Adults/$_/Textures/*_color.tga"; "/Assets/Avatars/Adults/$_/Textures/*_normal.tga" }) + ($an | ForEach-Object { "/Assets/Animations/all_animations_max_motextr_static/$_.max.fbx" })
+Push-Location $src
+git sparse-checkout init --no-cone | Out-Null; git sparse-checkout set --no-cone @paths | Out-Null; git checkout -q HEAD
+$dst = Join-Path (Split-Path -Parent $PSScriptRoot) 'Assets\Rocketbox'
+New-Item -ItemType Directory -Force "$dst\Animations" | Out-Null; Copy-Item LICENSE.md "$dst\LICENSE.md"
+foreach ($a in $av) { New-Item -ItemType Directory -Force "$dst\Avatars\$a\Textures" | Out-Null; Copy-Item "Assets\Avatars\Adults\$a\Export\$a.fbx" "$dst\Avatars\$a\"; Copy-Item "Assets\Avatars\Adults\$a\Textures\*.tga" "$dst\Avatars\$a\Textures\" }
+foreach ($a in $an) { Copy-Item "Assets\Animations\all_animations_max_motextr_static\$a.max.fbx" "$dst\Animations\$a.fbx" }
+Pop-Location
+"Rocketbox assets: {0:N1} MB in {1}" -f ((Get-ChildItem $dst -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $dst
