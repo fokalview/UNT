@@ -27,6 +27,7 @@ namespace Clareza {
    QualitySettings.antiAliasing=4;QualitySettings.shadowDistance=45;
    var key=new GameObject("Professor soft key").AddComponent<Light>();key.type=LightType.Spot;key.transform.position=boardCenter+new Vector3(-2,1,-5);key.transform.LookAt(boardCenter+new Vector3(-2,-1.8f,-1.5f));key.range=14;key.spotAngle=75;key.intensity=1.6f;key.color=new Color(1,.91f,.79f);key.shadows=LightShadows.Soft;
    var fill=new GameObject("Clareza soft fill").AddComponent<Light>();fill.type=LightType.Directional;fill.intensity=.2f;fill.transform.rotation=Quaternion.Euler(55,-20,0);
+   RealismSetup.Apply(boardCenter);
    EditorSceneManager.SaveScene(source,"Assets/Clareza/Scenes/Auditorium.unity");
    var scenes=new[]{"Assets/Clareza/Scenes/Auditorium.unity","Assets/Clareza/Scenes/Classroom.unity"};
    EditorBuildSettings.scenes=scenes.Select(s=>new EditorBuildSettingsScene(s,true)).ToArray();

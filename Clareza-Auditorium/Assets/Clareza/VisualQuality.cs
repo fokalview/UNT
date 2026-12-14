@@ -1,0 +1,50 @@
+using UnityEngine;
+using UnityEngine.Rendering.PostProcessing;
+
+namespace Clareza
+{
+    // Applies the room's rendering quality to the learner camera, which is created at run time.
+    // Level 0 is the plain image; level 1 adds tone mapping and colour grading; level 2 adds
+    // ambient occlusion, bloom and anti-aliasing. The level is remembered between sessions.
+    // F9 cycles it. Per-frame effects cost the most on a headset, so lower levels must stay usable.
+    public class VisualQuality : MonoBehaviour
+    {
+        public PostProcessProfile full;
+        public PostProcessProfile light;
+        public PostProcessResources resources;
+        public const string Key = "Clareza.Visual";
+        public static int Level = 2;
+        Camera wired; PostProcessVolume volume; PostProcessLayer layer;
+
+        void Awake()
+        {
+            Level = Mathf.Clamp(PlayerPrefs.GetInt(Key, 2), 0, 2);
+            gameObject.layer = 1; // TransparentFX: used only to address this volume
+            volume = gameObject.AddComponent<PostProcessVolume>();
+            volume.isGlobal = true; volume.priority = 1;
+            Apply();
+        }
+
+        void LateUpdate()
+        {
+            if (Input.GetKeyDown(KeyCode.F9)) { Level = (Level + 1) % 3; PlayerPrefs.SetInt(Key, Level); PlayerPrefs.Save(); Apply(); }
+            var cam = Camera.main;
+            if (cam == null || cam == wired) return;
+            wired = cam; cam.allowHDR = true; cam.allowMSAA = true;
+            layer = cam.GetComponent<PostProcessLayer>();
+            if (layer == null) { layer = cam.gameObject.AddComponent<PostProcessLayer>(); layer.Init(resources); }
+            layer.volumeTrigger = cam.transform; layer.volumeLayer = 1 << 1;
+            Apply();
+        }
+
+        void Apply()
+        {
+            if (volume != null) { volume.sharedProfile = Level == 2 ? full : light; volume.enabled = Level > 0; }
+            if (layer != null)
+            {
+                layer.enabled = Level > 0;
+                layer.antialiasingMode = Level == 2 ? PostProcessLayer.Antialiasing.SubpixelMorphologicalAntialiasing : PostProcessLayer.Antialiasing.None;
+            }
+        }
+    }
+}
