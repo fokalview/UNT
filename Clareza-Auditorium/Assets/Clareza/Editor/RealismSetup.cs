@@ -38,16 +38,21 @@ namespace Clareza
 
             // The board must stay readable: a matte surface with no mirror-like glare from the lights or the reflection capture.
             var board = Object.FindObjectsOfType<Renderer>().First(r => r.name == "Blackboard");
-            const string boardPath = "Assets/Clareza/BoardSurface.mat";
-            AssetDatabase.DeleteAsset(boardPath);
-            var matte = new Material(board.sharedMaterial);
-            if (matte.HasProperty("_Glossiness")) matte.SetFloat("_Glossiness", 0.08f);
-            if (matte.HasProperty("_SpecularHighlights")) matte.SetFloat("_SpecularHighlights", 0f);
-            if (matte.HasProperty("_GlossyReflections")) matte.SetFloat("_GlossyReflections", 0f);
-            matte.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); matte.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
-            AssetDatabase.CreateAsset(matte, boardPath);
-            Debug.Log("REALISM_BOARD shader=" + board.sharedMaterial.shader.name + " materials=" + board.sharedMaterials.Length);
-            var mats = board.sharedMaterials; mats[0] = matte; board.sharedMaterials = mats;
+            var mats = board.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                string boardPath = "Assets/Clareza/BoardSurface" + i + ".mat";
+                AssetDatabase.DeleteAsset(boardPath);
+                var matte = new Material(mats[i]);
+                if (matte.HasProperty("_Glossiness")) matte.SetFloat("_Glossiness", 0.05f);
+                if (matte.HasProperty("_SpecularHighlights")) matte.SetFloat("_SpecularHighlights", 0f);
+                if (matte.HasProperty("_GlossyReflections")) matte.SetFloat("_GlossyReflections", 0f);
+                matte.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); matte.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+                AssetDatabase.CreateAsset(matte, boardPath);
+                Debug.Log("REALISM_BOARD material " + i + " " + mats[i].name + " shader=" + mats[i].shader.name + " gloss=" + (mats[i].HasProperty("_Glossiness") ? mats[i].GetFloat("_Glossiness") : -1f) + " metallic=" + (mats[i].HasProperty("_Metallic") ? mats[i].GetFloat("_Metallic") : -1f));
+                mats[i] = matte;
+            }
+            board.sharedMaterials = mats;
 
             QualitySettings.shadows = ShadowQuality.All;
             QualitySettings.shadowResolution = ShadowResolution.VeryHigh;
@@ -74,6 +79,8 @@ namespace Clareza
                 var vignette = profile.AddSettings<Vignette>();
                 vignette.intensity.Override(0.18f); vignette.smoothness.Override(0.45f);
             }
+            // Effects are created switched off; the package's own editor switches them on when you add one by hand.
+            foreach (var s in profile.settings) s.enabled.Override(true);
             foreach (var s in profile.settings) { s.hideFlags = HideFlags.HideInHierarchy | HideFlags.HideInInspector; AssetDatabase.AddObjectToAsset(s, profile); }
             EditorUtility.SetDirty(profile); AssetDatabase.SaveAssets();
             return profile;
