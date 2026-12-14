@@ -8,7 +8,7 @@ their work. VR is the intended experience. It does not run in a headset yet.
 
 | Path | What it is | State |
 | --- | --- | --- |
-| [`Clareza-Auditorium/`](Clareza-Auditorium/README.md) | The Unity project (2020.1.0f1): auditorium, professor, Crystal Codex book, lessons, quizzes, circuit lab | Windows desktop pilot |
+| [`Clareza-Auditorium/`](Clareza-Auditorium/README.md) | The Unity project (Unity 6.3 LTS, 6000.3.30f1, Universal Render Pipeline): auditorium, professor, Crystal Codex book, lessons, quizzes, circuit lab | Windows desktop pilot |
 | [`Clareza-Auditorium/Service/`](Clareza-Auditorium/Service) | Local service the desktop app talks to: accounts, lesson generation, narration | Working, tested |
 | [`Clareza-Auditorium/Server/`](Clareza-Auditorium/Server/README.md) | Hosted multi-user backend: organizations, lessons, live classes with a smart board and a personal monitor for each student, recordings, class schedule, teaching files, and the web dashboard, lobby, teacher and student pages | Working, tested; Unity is not connected to it yet |
 | [`Clareza-Auditorium/PRODUCT-BRIEF.md`](Clareza-Auditorium/PRODUCT-BRIEF.md) | Product decision, ordered work and acceptance gates | Current |
@@ -33,7 +33,7 @@ node Clareza-Auditorium/Service/test.js
 node Clareza-Auditorium/Service/voice.test.js
 ```
 
-The desktop app needs Unity 2020.1.0f1 on Windows and the third-party asset packs named in
+The desktop app needs Unity 6.3 LTS (6000.3.30f1) on Windows and the third-party asset packs named in
 [`Clareza-Auditorium/README.md`](Clareza-Auditorium/README.md).
 
 ## Name

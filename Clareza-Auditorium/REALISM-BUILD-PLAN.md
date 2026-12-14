@@ -1,5 +1,7 @@
 # Clareza — realism build plan
 
+> Superseded in part: the project now runs on Unity 6.3 LTS with the Universal Render Pipeline, so the "do not upgrade Unity" rule and the post-processing package steps below no longer apply.
+
 Version 1.1 | 2026-12-13 | Owner: Mikal H. W. Brown
 
 Status: Stage 2 (voice) is implemented on the service side in `Service/voice.js` and tested with a

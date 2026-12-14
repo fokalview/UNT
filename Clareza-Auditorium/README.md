@@ -51,7 +51,7 @@ Saved classes and notes are written under Unity's persistent data folder for **U
 
 ## Development
 
-Unity version: **2020.1.0f1**, matching the original local project. The startup scene is `Assets/Clareza/Scenes/Auditorium.unity`.
+Unity version: **6000.3.30f1 (Unity 6.3 LTS)** with the Universal Render Pipeline, the one pipeline shared by PC, Apple Vision Pro and standalone headsets. The build script creates the pipeline assets and converts the asset packs' materials. The first build compiles shaders and takes about 15 minutes. The last Unity 2020.1 state is the branch `claude/clareza-upgrades`. The startup scene is `Assets/Clareza/Scenes/Auditorium.unity`.
 
 Build with Unity batch mode and `-executeMethod Clareza.BuildAuditorium.Build`. This constructs the working scene from the copied original and validates lesson data before making the Windows build. Run `node Service/test.js` for bridge validation tests. Launch the built player with `--smoke-test` to test and capture the lobby, auditorium, focus, and book screens. This is not a substitute for manual input testing or a headset test.
 
