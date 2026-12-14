@@ -10,6 +10,7 @@ namespace Clareza {
  public static class BuildAuditorium {
   public static void Build() {
    // A fresh clone has no generated scenes: make the circuit room first, because doing so replaces the open scene.
+   UrpSetup.Pipeline();
    if(!File.Exists("Assets/Clareza/Scenes/Classroom.unity"))BuildMvp.CreateScene();
    var source=EditorSceneManager.OpenScene("Assets/University Classroom/Demo.unity");
    var board=UnityEngine.Object.FindObjectsOfType<Renderer>().First(r=>r.name=="Blackboard");
@@ -29,13 +30,13 @@ namespace Clareza {
    foreach(var c in UnityEngine.Object.FindObjectsOfType<AudioListener>())UnityEngine.Object.DestroyImmediate(c);
    foreach(var c in UnityEngine.Object.FindObjectsOfType<RotateMoveCamera>())UnityEngine.Object.DestroyImmediate(c);
    var app=new GameObject("Clareza Auditorium Application").AddComponent<AuditoriumApp>();
-   app.boardCenter=boardCenter;app.seatPositions=seats;app.presenterMaterial=AssetDatabase.LoadAssetAtPath<Material>("Assets/Clareza/Surface.mat");
+   app.boardCenter=boardCenter;app.seatPositions=seats;app.presenterMaterial=UrpSetup.Surface();
    app.teacherPrefab=TeacherAssets.Prepare();app.walkRoutes=TeacherRouteBuilder.Build();
    RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Trilight;RenderSettings.ambientSkyColor=new Color(.48f,.55f,.63f);RenderSettings.ambientEquatorColor=new Color(.34f,.36f,.38f);RenderSettings.ambientGroundColor=new Color(.19f,.17f,.15f);
    QualitySettings.antiAliasing=4;QualitySettings.shadowDistance=45;
    var key=new GameObject("Professor soft key").AddComponent<Light>();key.type=LightType.Spot;key.transform.position=boardCenter+new Vector3(-2,1,-5);key.transform.LookAt(boardCenter+new Vector3(-2,-1.8f,-1.5f));key.range=14;key.spotAngle=75;key.intensity=1.6f;key.color=new Color(1,.91f,.79f);key.shadows=LightShadows.Soft;
    var fill=new GameObject("Clareza soft fill").AddComponent<Light>();fill.type=LightType.Directional;fill.intensity=.2f;fill.transform.rotation=Quaternion.Euler(55,-20,0);
-   RealismSetup.Apply(boardCenter);
+   UrpSetup.Apply(boardCenter);
    EditorSceneManager.SaveScene(source,"Assets/Clareza/Scenes/Auditorium.unity");
    var scenes=new[]{"Assets/Clareza/Scenes/Auditorium.unity","Assets/Clareza/Scenes/Classroom.unity"};
    EditorBuildSettings.scenes=scenes.Select(s=>new EditorBuildSettingsScene(s,true)).ToArray();

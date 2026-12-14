@@ -33,12 +33,7 @@ namespace Clareza
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var classroom = new GameObject("Clareza Lesson").AddComponent<Classroom>();
-            string materialPath = "Assets/Clareza/Surface.mat";
-            var surface = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
-            if (surface == null) {
-                surface = new Material(Shader.Find("Standard"));
-                AssetDatabase.CreateAsset(surface, materialPath);
-            }
+            var surface = UrpSetup.Surface();
             classroom.surfaceMaterial = surface;
             if (!Directory.Exists("Assets/Clareza/Scenes")) { Directory.CreateDirectory("Assets/Clareza/Scenes"); AssetDatabase.Refresh(); }
             string path = "Assets/Clareza/Scenes/Classroom.unity";

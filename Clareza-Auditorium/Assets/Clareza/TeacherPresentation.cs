@@ -21,8 +21,8 @@ namespace Clareza {
    ankleHeight=Mathf.Max(.06f,(lf.position.y+rf.position.y)*.5f-root.position.y);leftFootFacing=Quaternion.Inverse(root.rotation)*lf.rotation;rightFootFacing=Quaternion.Inverse(root.rotation)*rf.rotation;
    l0=lu.localRotation;l1=ll.localRotation;l2=lh.localRotation;r0=ru.localRotation;r1=rl.localRotation;r2=rh.localRotation;h0=head.localRotation;body0=visual.localRotation;
    tablet=GameObject.CreatePrimitive(PrimitiveType.Cube);tablet.name="Professor tablet";Destroy(tablet.GetComponent<Collider>());tablet.transform.SetParent(root,false);tablet.transform.localScale=new Vector3(.30f,.018f,.22f);
-   var mat=new Material(Shader.Find("Standard"));mat.color=new Color(.06f,.08f,.1f);mat.SetFloat("_Glossiness",.65f);tablet.GetComponent<Renderer>().material=mat;
-   var screen=GameObject.CreatePrimitive(PrimitiveType.Cube);screen.name="Tablet screen";Destroy(screen.GetComponent<Collider>());screen.transform.SetParent(tablet.transform,false);screen.transform.localPosition=new Vector3(0,.6f,0);screen.transform.localScale=new Vector3(.88f,.08f,.86f);display=screen.GetComponent<Renderer>();var light=new Material(Shader.Find("Standard"));light.color=new Color(.12f,.35f,.43f);light.EnableKeyword("_EMISSION");light.SetColor("_EmissionColor",new Color(.04f,.15f,.2f));display.material=light;
+   var mat=Lit.New(new Color(.06f,.08f,.1f),.65f);tablet.GetComponent<Renderer>().material=mat;
+   var screen=GameObject.CreatePrimitive(PrimitiveType.Cube);screen.name="Tablet screen";Destroy(screen.GetComponent<Collider>());screen.transform.SetParent(tablet.transform,false);screen.transform.localPosition=new Vector3(0,.6f,0);screen.transform.localScale=new Vector3(.88f,.08f,.86f);display=screen.GetComponent<Renderer>();var light=Lit.New(new Color(.12f,.35f,.43f),.5f,true,.4f);display.material=light;
   }
   public void Present(){clock=0;presenting=true;}
   float Ease(float a,float b,float t){return Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,t));}
