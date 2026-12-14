@@ -73,7 +73,7 @@ namespace Clareza {
    if(Array.IndexOf(Environment.GetCommandLineArgs(),"--study-lab-test")>=0){SceneManager.LoadScene("Classroom");return;}
    Application.runInBackground=true;
    Directory.CreateDirectory(Folder);RefreshCatalog();
-   eye=new GameObject("Clareza Learner").AddComponent<Camera>();eye.tag="MainCamera";eye.nearClipPlane=.08f;eye.farClipPlane=150;
+   eye=new GameObject("Clareza Learner").AddComponent<Camera>();eye.tag="MainCamera";VisualQuality.Target=eye;eye.nearClipPlane=.08f;eye.farClipPlane=150;
    eye.gameObject.AddComponent<AudioListener>();eye.fieldOfView=65;
    Seat(1);
    codex=new GameObject("Crystal Codex").AddComponent<CrystalCodex>();codex.Initialize(eye);
@@ -424,8 +424,8 @@ namespace Clareza {
    // The room alone, without the interface, at each visual quality level and from the back row.
    int savedLevel=VisualQuality.Level;VisualQuality.Clean=true;
    for(int q=0;q<3;q++){VisualQuality.Set(q);yield return new WaitForSeconds(.7f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"look-"+q+".png"));yield return new WaitForSeconds(.4f);}
-   {var others=new System.Collections.Generic.List<Camera>();foreach(var c in Camera.allCameras){Debug.Log("CAMERA "+c.name+" depth="+c.depth+" clear="+c.clearFlags+" hdr="+c.allowHDR+" msaa="+c.allowMSAA+" mask="+c.cullingMask+" path="+c.actualRenderingPath+" main="+(c==Camera.main));if(c!=Camera.main){c.enabled=false;others.Add(c);}}
-    yield return new WaitForSeconds(.7f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"look-2-solo.png"));yield return new WaitForSeconds(.4f);foreach(var c in others)c.enabled=true;}
+   foreach(var c in Camera.allCameras)Debug.Log("CAMERA "+c.name+" depth="+c.depth+" clear="+c.clearFlags+" main="+(c==Camera.main));
+   if(Camera.allCamerasCount!=2||Camera.main!=eye)throw new Exception("Expected only the learner camera and the book camera, found "+Camera.allCamerasCount);
    Seat(2);yield return new WaitForSeconds(.7f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"look-back.png"));yield return new WaitForSeconds(.4f);
    VisualQuality.Set(savedLevel);VisualQuality.Clean=false;
    Seat(0);teacherMotion.Present();yield return new WaitForSeconds(.5f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-tap.png"));yield return new WaitForSeconds(.9f);ScreenCapture.CaptureScreenshot(Path.Combine(dir,"teacher-present.png"));yield return new WaitForSeconds(1.6f);

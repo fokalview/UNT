@@ -17,7 +17,15 @@ namespace Clareza {
    var seats=UnityEngine.Object.FindObjectsOfType<Renderer>().Where(r=>r.name.StartsWith("Chair")&&r.bounds.center.z<boardCenter.z-2).Select(r=>r.bounds.center+new Vector3(0,.75f,0)).ToArray();
    if(seats.Length<10)throw new Exception("Expected original auditorium seating");
    foreach(var go in source.GetRootGameObjects()) foreach(var t in go.GetComponentsInChildren<Transform>(true)) GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject);
-   foreach(var c in UnityEngine.Object.FindObjectsOfType<Camera>())UnityEngine.Object.DestroyImmediate(c);
+   // The demo scene's own cameras must go: left in, they render the whole room again every frame and one of them
+   // becomes Camera.main. Components that depend on a camera are removed first, otherwise Unity refuses to remove it.
+   foreach(var c in Resources.FindObjectsOfTypeAll<Camera>().Where(c=>c.gameObject.scene==source)){
+    foreach(var d in c.GetComponents<Behaviour>().Where(d=>!(d is Camera)))UnityEngine.Object.DestroyImmediate(d);
+    UnityEngine.Object.DestroyImmediate(c);
+   }
+   var leftover=Resources.FindObjectsOfTypeAll<Camera>().Where(c=>c.gameObject.scene==source).ToArray();
+   foreach(var c in leftover){c.enabled=false;c.gameObject.tag="Untagged";}
+   Debug.Log("AUDITORIUM_CAMERAS leftover="+leftover.Length);
    foreach(var c in UnityEngine.Object.FindObjectsOfType<AudioListener>())UnityEngine.Object.DestroyImmediate(c);
    foreach(var c in UnityEngine.Object.FindObjectsOfType<RotateMoveCamera>())UnityEngine.Object.DestroyImmediate(c);
    var app=new GameObject("Clareza Auditorium Application").AddComponent<AuditoriumApp>();

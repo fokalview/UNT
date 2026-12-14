@@ -16,6 +16,7 @@ namespace Clareza
         public static int Level = 2;
         public static bool Clean; // true hides the interface so a capture shows only the room
         static VisualQuality current;
+        public static Camera Target; // the learner camera, handed over by the app that creates it
         public static void Set(int level) { Level = Mathf.Clamp(level, 0, 2); if (current != null) current.Apply(); }
         Camera wired; PostProcessVolume volume; PostProcessLayer layer;
 
@@ -31,7 +32,7 @@ namespace Clareza
         void LateUpdate()
         {
             if (Input.GetKeyDown(KeyCode.F9)) { Level = (Level + 1) % 3; PlayerPrefs.SetInt(Key, Level); PlayerPrefs.Save(); Apply(); }
-            var cam = Camera.main;
+            var cam = Target != null ? Target : Camera.main;
             if (cam == null || cam == wired) return;
             wired = cam; cam.allowHDR = true; cam.allowMSAA = true;
             layer = cam.GetComponent<PostProcessLayer>();
