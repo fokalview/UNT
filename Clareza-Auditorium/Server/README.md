@@ -163,6 +163,8 @@ A student's copy closes when its last person leaves. A teacher's own class is un
 
 ### Voice
 
+Voice is placed in the room. Everyone in the hall has a position (`POST /v1/orgs/:org/hall/move`, metres on the floor, matching the Unity hall). On the open floor a voice carries 18 m; past that the server will not connect two people. The lobby page plays each voice from the speaker's position (HRTF panning, so left and right are heard through headphones), quieter with distance, softer when the speaker faces away, fading out over the last 4 m before earshot, with a light stone-hall echo. Sitting at a lounge moves you to a seat around its table. Observers hear at a steady level wherever they stand.
+
 Browsers send audio straight to each other (WebRTC). The server passes only the messages that set up a connection (`POST /v1/orgs/:org/hall/signal`, `GET /v1/orgs/:org/hall/signals`), and only while at least one of the two may hear the other. Each person in the hall state carries `hear` (whether you hear them) and `heardBy` (whether they hear you); the lobby page sends its microphone only where `heardBy` is `clear`. `GET /v1/voice/config` gives the browsers' connection servers, set with `CLAREZA_ICE_SERVERS` (JSON). The default is one public STUN server, which is enough on most home networks; strict networks, which many schools run, also need a TURN relay, which costs money to run.
 
 ## Routes
