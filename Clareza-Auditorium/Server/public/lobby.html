@@ -93,6 +93,7 @@
           <div class="row" id="voiceRow" hidden><button id="micOn">Turn on microphone</button><button id="micMute" hidden aria-pressed="false">Mute</button><span id="voiceState" class="muted">Voice is off.</span></div>
           <div class="row" id="observeRow" hidden></div>
           <div class="row" id="seats" hidden></div>
+          <canvas id="hallMap" width="340" height="340" hidden tabindex="0" aria-label="Map of the hall, seen from above, with the guide's desk at the top. Click to walk somewhere. With the map focused, the up and down arrow keys walk and the left and right arrow keys turn." style="display:block;margin-top:12px;max-width:100%;cursor:crosshair;border:1px solid var(--brass-dim)"></canvas>
           <ul id="hallPeople" aria-label="People in this hall"></ul>
           <p class="muted" id="hallNote">On the open floor anyone can talk to anyone. Sit at a lounge to talk privately: only the people seated with you hear you.</p>
         </div>
@@ -189,9 +190,9 @@ async function people() {
   let hall = null; if (inHall) { try { hall = await api('GET', H); } catch (e) { inHall = false; } }
   $('hallEnter').hidden = !!hall; $('hallLeave').hidden = !hall; $('seats').hidden = !hall;
   $('hallWhere').textContent = hall ? 'Hall ' + hall.instance + ' · ' + (hall.people.length + 1) + ' of ' + hall.capacity + (hall.circle ? ' · seated, private' : hall.openTalk ? ' · open floor' : ' · open floor (friends and party only)') : 'You are not in the hall.';
-  $('observed').hidden = !(hall && hall.observed); $('voiceRow').hidden = !hall; voiceHall = hall;
-  if (!hall) stopVoice();
-  $('hallPeople').replaceChildren(...(hall ? hall.people.map(p => item(p.username + (p.observer ? ' (observer)' : p.friend ? ' (friend)' : '') + ' — ' + (p.circle ? 'seated' : 'open floor') + ', ' + HEAR[p.hear] + (voiceLinked(p.id) ? ', voice connected' : ''),
+  $('observed').hidden = !(hall && hall.observed); $('voiceRow').hidden = !hall; $('hallMap').hidden = !hall; voiceHall = hall;
+  if (!hall) { stopVoice(); stopHall(); } else startHall();
+  $('hallPeople').replaceChildren(...(hall ? hall.people.map(p => item(p.username + (p.observer ? ' (observer)' : p.friend ? ' (friend)' : '') + ' — ' + (p.circle ? 'seated' : 'open floor') + ', ' + HEAR[p.hear] + (voiceLinked(p.id) ? ', voice connected' : ''), (() => { const w = document.createElement('span'); w.className = 'muted'; w.dataset.where = p.id; return w; })(),
     ...(isStaff() ? [act('Strike', async () => { const reason = prompt('Reason for the strike (they will see it):'); if (reason) { const r = await api('POST', '/v1/orgs/' + org() + '/members/' + p.id + '/strike', { reason }); say(p.username + ' now has ' + r.strikes + ' of ' + r.of + ' strikes.' + (r.suspendedUntil ? ' Suspended until ' + clock(r.suspendedUntil) + '.' : '')); } })] : []),
     act('Report', async () => { const reason = prompt('What happened?'); if (reason) { await api('POST', '/v1/users/' + p.id + '/report', { reason }); say('Reported to your organization\'s staff.'); } }),
     act('Block', () => api('POST', '/v1/users/' + p.id + '/block', {})))) : []));
@@ -234,16 +235,114 @@ async function attend(l, mode) {
 // ---------- voice ----------
 // The browser talks straight to the other browser. The server only passes the messages that set that up, and only
 // between people who may hear each other; this page sends its microphone only to people the server says may hear it.
-let mic = null, muted = false, voiceHall = null, voiceTimer = 0, iceServers = null; const peers = new Map();
+let mic = null, muted = false, voiceHall = null, hallTimer = 0, iceServers = null; const peers = new Map();
 const voiceLinked = id => { const v = peers.get(id); return !!v && v.pc.connectionState === 'connected'; };
+
+// ---------- sound in the room ----------
+// Each voice comes from where that person stands: louder near, quieter far, from the left or the right, softer when they
+// face away, with a little of the stone hall's echo. Hall metres map to the sound scene as (x, height, -z).
+let actx = null, echo = null;
+function room() {
+  if (actx) return actx;
+  actx = new AudioContext();
+  // The hall's echo: a short burst of fading noise, about two seconds long, like a large stone room.
+  const rate = actx.sampleRate, len = Math.floor(rate * 2.1), ir = actx.createBuffer(2, len, rate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.4) * Math.min(1, i / (rate * .015)); }
+  const conv = actx.createConvolver(); conv.buffer = ir; echo = actx.createGain(); echo.gain.value = .16;
+  echo.connect(conv).connect(actx.destination);
+  return actx;
+}
+const FADE = 4; // the last metres before earshot, over which a voice fades to nothing
+function edgeGain(d, earshot) { return d <= earshot - FADE ? 1 : d >= earshot ? 0 : (earshot - d) / FADE; }
+function setVec(param3, x, y, z) { const t = actx.currentTime; param3[0].setTargetAtTime(x, t, .12); param3[1].setTargetAtTime(y, t, .12); param3[2].setTargetAtTime(z, t, .12); }
+function placeListener() {
+  if (!actx || !here) return; const L = actx.listener, a = here.yaw * Math.PI / 180;
+  if (L.positionX) { setVec([L.positionX, L.positionY, L.positionZ], here.x, 1.6, -here.z); setVec([L.forwardX, L.forwardY, L.forwardZ], Math.sin(a), 0, -Math.cos(a)); L.upY.value = 1; }
+  else { L.setPosition(here.x, 1.6, -here.z); L.setOrientation(Math.sin(a), 0, -Math.cos(a), 0, 1, 0); }
+}
+function hearFrom(v, p) {
+  if (!v.panner) return;
+  const a = p.yaw * Math.PI / 180, observer = voiceHall && voiceHall.observer;
+  setVec([v.panner.positionX, v.panner.positionY, v.panner.positionZ], p.x, 1.6, -p.z);
+  setVec([v.panner.orientationX, v.panner.orientationY, v.panner.orientationZ], Math.sin(a), 0, -Math.cos(a));
+  v.panner.rolloffFactor = observer ? 0 : 1.3; // an observer listens in at a steady level wherever they stand
+  const g = p.hear !== 'clear' ? 0 : observer ? 1 : edgeGain(p.distance, voiceHall.earshot);
+  v.level.gain.setTargetAtTime(g, actx.currentTime, .15);
+}
+function plug(v, stream) {
+  v.audio.srcObject = stream; v.audio.muted = true; // Chrome only feeds a remote voice into the sound scene while an element is playing it
+  const ctx = room(), src = ctx.createMediaStreamSource(stream);
+  v.panner = new PannerNode(ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1.2, rolloffFactor: 1.3, maxDistance: 60, coneInnerAngle: 150, coneOuterAngle: 320, coneOuterGain: .45 });
+  v.level = ctx.createGain(); v.level.gain.value = 0;
+  src.connect(v.panner).connect(v.level); v.level.connect(ctx.destination); v.level.connect(echo);
+  // Two meters, one per ear, so the page (and its tests) can tell where a voice is coming from.
+  const split = ctx.createChannelSplitter(2); v.ears = [ctx.createAnalyser(), ctx.createAnalyser()]; v.level.connect(split); split.connect(v.ears[0], 0); split.connect(v.ears[1], 1);
+  const p = voiceHall && voiceHall.people.find(q => q.id === v.id); if (p) hearFrom(v, p);
+}
+function ears(id) { // loudness reaching each ear from one person, 0 to 1
+  const v = peers.get(id); if (!v || !v.ears) return [0, 0];
+  return v.ears.map(an => { const b = new Float32Array(an.fftSize); an.getFloatTimeDomainData(b); let s = 0; for (const x of b) s += x * x; return Math.sqrt(s / b.length); });
+}
+
+// ---------- walking ----------
+// You stand somewhere in the hall. Click the map to walk there, or use the arrow keys on the map (up and down walk,
+// left and right turn). Where you stand is sent to the server, which decides who is in earshot.
+let here = null, target = null, walkedAt = 0, sentAt = 0, sent = '';
+const SPEED = 1.4, TURN = 110;
+function step(dt) {
+  if (!here) return;
+  if (target) {
+    const dx = target.x - here.x, dz = target.z - here.z, d = Math.hypot(dx, dz);
+    if (d < .05) target = null;
+    else { const m = Math.min(d, SPEED * dt); here.x += dx / d * m; here.z += dz / d * m; here.yaw = (Math.atan2(dx, dz) * 180 / Math.PI + 360) % 360; walkedAt = performance.now(); }
+  }
+  const k = keys;
+  if (k.ArrowLeft || k.a) { here.yaw = (here.yaw - TURN * dt + 360) % 360; walkedAt = performance.now(); }
+  if (k.ArrowRight || k.d) { here.yaw = (here.yaw + TURN * dt) % 360; walkedAt = performance.now(); }
+  const f = (k.ArrowUp || k.w ? 1 : 0) - (k.ArrowDown || k.s ? 1 : 0);
+  if (f) { const a = here.yaw * Math.PI / 180; here.x = Math.max(-15.5, Math.min(15.5, here.x + Math.sin(a) * f * SPEED * dt)); here.z = Math.max(-15.5, Math.min(13.2, here.z + Math.cos(a) * f * SPEED * dt)); target = null; walkedAt = performance.now(); }
+  const now = performance.now(), key = here.x.toFixed(2) + ',' + here.z.toFixed(2) + ',' + here.yaw.toFixed(0);
+  if (key !== sent && now - sentAt > 150) { sent = key; sentAt = now; api('POST', '/v1/orgs/' + org() + '/hall/move', { x: here.x, z: here.z, yaw: here.yaw }).catch(() => {}); }
+  placeListener(); drawMap();
+}
+const keys = {};
+function drawMap() {
+  const c = $('hallMap'); if (!c || c.hidden || !voiceHall) return;
+  const g = c.getContext('2d'), W = c.width, S = W / 34, X = x => (x + 17) * S, Y = z => (17 - z) * S;
+  g.clearRect(0, 0, W, W); g.fillStyle = '#0f1f19'; g.fillRect(X(-16), Y(16), 32 * S, 32 * S);
+  g.fillStyle = '#16302a'; g.fillRect(X(-16), Y(16), 6 * S, 32 * S); g.fillRect(X(10), Y(16), 6 * S, 32 * S); // the side aisles under the galleries
+  g.fillStyle = '#c9a25a'; for (const x of [-10, 10]) for (let z = -16; z <= 16; z += 8) g.fillRect(X(x) - S * .6, Y(z) - S * .6, S * 1.2, S * 1.2); // piers
+  g.fillStyle = '#26473b'; g.fillRect(X(-7.5), Y(16), 15 * S, 1.6 * S); // fountain wall
+  g.strokeStyle = '#c9a25a'; g.lineWidth = S * .8; g.beginPath(); g.arc(X(0), Y(13.3), 9 * S, (236 - 360) * Math.PI / 180 * -1 + Math.PI, (304 - 360) * Math.PI / 180 * -1 + Math.PI, true); g.stroke(); // the guide's desk
+  g.strokeStyle = '#ffffff'; g.lineWidth = 1.5; for (const k of voiceHall.circles) { g.beginPath(); g.arc(X(k.x), Y(k.z), voiceHall.ring * S, 0, Math.PI * 2); g.stroke(); }
+  if (here && !voiceHall.observer) { g.setLineDash([4, 4]); g.strokeStyle = '#ffffff55'; g.beginPath(); g.arc(X(here.x), Y(here.z), voiceHall.earshot * S, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
+  g.font = '11px system-ui, sans-serif'; g.textAlign = 'center';
+  const dot = (x, z, yaw, colour, label) => {
+    const a = yaw * Math.PI / 180; g.fillStyle = colour; g.beginPath(); g.arc(X(x), Y(z), S * .55, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.moveTo(X(x + Math.sin(a) * 1.1), Y(z + Math.cos(a) * 1.1)); g.lineTo(X(x + Math.sin(a + 2.4) * .55), Y(z + Math.cos(a + 2.4) * .55)); g.lineTo(X(x + Math.sin(a - 2.4) * .55), Y(z + Math.cos(a - 2.4) * .55)); g.fill();
+    g.fillStyle = '#e8e2d2'; g.fillText(label, X(x), Y(z) - S * 1.1);
+  };
+  for (const p of voiceHall.people) dot(p.x, p.z, p.yaw, p.observer ? '#9fb8ff' : p.hear === 'clear' ? '#7fd1a8' : '#6b6b6b', p.username);
+  if (here) dot(here.x, here.z, here.yaw, '#f2c46d', 'You');
+}
+// Where someone is from where you stand, in words: "6 m, ahead and to the left".
+function direction(p) {
+  if (!here) return ''; const ang = (Math.atan2(p.x - here.x, p.z - here.z) * 180 / Math.PI - here.yaw + 540) % 360 - 180, d = Math.round(Math.hypot(p.x - here.x, p.z - here.z));
+  const side = Math.abs(ang) < 25 ? 'ahead' : Math.abs(ang) > 155 ? 'behind you' : (Math.abs(ang) < 70 ? 'ahead and to the ' : Math.abs(ang) > 110 ? 'behind and to the ' : 'to the ') + (ang > 0 ? 'right' : 'left');
+  return d + ' m, ' + side;
+}
+function startHall() { if (hallTimer) return; let last = performance.now(); hallTimer = setInterval(() => { const t = performance.now(); step(Math.min(.2, (t - last) / 1000)); last = t; }, 50); pollHall(); }
+function stopHall() { clearInterval(hallTimer); hallTimer = 0; clearTimeout(pollTimer); here = null; target = null; }
+let pollTimer = 0;
+async function pollHall() { clearTimeout(pollTimer); if (!hallTimer) return; try { await hallTick(); } catch (e) { /* the next round tries again */ } pollTimer = setTimeout(pollHall, 400); }
+
 async function startVoice() {
   if (!iceServers) iceServers = (await api('GET', '/v1/voice/config')).iceServers;
   mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  await room().resume();
   $('micOn').hidden = true; $('micMute').hidden = false;
-  clearInterval(voiceTimer); voiceTimer = setInterval(() => voiceTick().catch(() => {}), 1000); await voiceTick();
 }
 function stopVoice() {
-  clearInterval(voiceTimer); voiceTimer = 0;
   for (const id of [...peers.keys()]) hangUp(id, true);
   if (mic) mic.getTracks().forEach(t => t.stop()); mic = null; muted = false;
   $('micOn').hidden = false; $('micMute').hidden = true; $('micMute').textContent = 'Mute'; $('micMute').setAttribute('aria-pressed', 'false'); $('voiceState').textContent = 'Voice is off.';
@@ -251,24 +350,28 @@ function stopVoice() {
 const signal = (to, kind, data) => api('POST', '/v1/orgs/' + org() + '/hall/signal', { to, kind, data }).catch(() => {});
 function connect(id, offering) {
   const pc = new RTCPeerConnection({ iceServers }), audio = new Audio(); audio.autoplay = true;
-  const v = { pc, audio, pending: [], sender: null }; peers.set(id, v);
+  const v = { id, pc, audio, pending: [], sender: null }; peers.set(id, v);
   pc.onicecandidate = e => { if (e.candidate) signal(id, 'ice', e.candidate.toJSON()); };
-  pc.ontrack = e => { audio.srcObject = e.streams[0] || new MediaStream([e.track]); };
+  pc.ontrack = e => plug(v, e.streams[0] || new MediaStream([e.track]));
   if (offering) {
     v.sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
     (async () => { await pc.setLocalDescription(await pc.createOffer()); signal(id, 'offer', pc.localDescription.toJSON()); })();
   }
   return v;
 }
-function hangUp(id, tell) { const v = peers.get(id); if (!v) return; v.pc.close(); v.audio.srcObject = null; peers.delete(id); if (tell) signal(id, 'bye'); }
+function hangUp(id, tell) { const v = peers.get(id); if (!v) return; v.pc.close(); v.audio.srcObject = null; if (v.level) v.level.disconnect(); peers.delete(id); if (tell) signal(id, 'bye'); }
 function permit(v, p) {
   if (v.sender) v.sender.replaceTrack(mic && !muted && p.heardBy === 'clear' ? mic.getAudioTracks()[0] : null).catch(() => {});
-  v.audio.muted = p.hear !== 'clear';
+  hearFrom(v, p);
 }
-async function voiceTick() {
-  if (!mic || !voiceHall) return;
-  const H = '/v1/orgs/' + org() + '/hall', hall = await api('GET', H), inbox = (await api('GET', H + '/signals')).items;
+async function hallTick() {
+  const H = '/v1/orgs/' + org() + '/hall', hall = await api('GET', H);
   voiceHall = hall;
+  // The server's place for you wins when you are standing still (it moves you when you sit down).
+  if (!here || (performance.now() - walkedAt > 1200 && Math.hypot(hall.me.x - here.x, hall.me.z - here.z) > .3)) { here = { ...hall.me }; target = null; sent = ''; }
+  $('hallPeople').querySelectorAll('[data-where]').forEach(el => { const p = hall.people.find(q => q.id === el.dataset.where); el.textContent = p ? direction(p) : ''; });
+  if (!mic) return;
+  const inbox = (await api('GET', H + '/signals')).items;
   const allowed = new Map(hall.people.filter(p => p.hear === 'clear' || p.heardBy === 'clear').map(p => [p.id, p]));
   for (const id of [...peers.keys()]) if (!allowed.has(id)) hangUp(id, true);
   for (const [id, p] of allowed) { const v = peers.get(id) || (me.id < id ? connect(id, true) : null); if (v) permit(v, p); }
@@ -290,11 +393,15 @@ async function voiceTick() {
   const linked = [...peers.keys()].filter(voiceLinked).length;
   $('voiceState').textContent = (muted ? 'Muted. ' : 'Microphone on. ') + (linked ? 'Voice connected with ' + linked + (linked === 1 ? ' person.' : ' people.') : 'No one in earshot.');
 }
+$('hallMap').onclick = e => { const c = $('hallMap'), r = c.getBoundingClientRect(), S = r.width / 34; target = { x: Math.max(-15.5, Math.min(15.5, (e.clientX - r.left) / S - 17)), z: Math.max(-15.5, Math.min(13.2, 17 - (e.clientY - r.top) / S)) }; };
+$('hallMap').onkeydown = e => { if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'].includes(e.key)) { keys[e.key] = true; e.preventDefault(); } };
+$('hallMap').onkeyup = e => { keys[e.key] = false; };
+$('hallMap').onblur = () => { for (const k in keys) keys[k] = false; };
 $('micOn').onclick = guard(async () => { try { await startVoice(); } catch (e) { stopVoice(); throw new Error(e.name === 'NotAllowedError' ? 'The browser was not allowed to use your microphone.' : e.message); } });
 $('micMute').onclick = () => { muted = !muted; $('micMute').textContent = muted ? 'Unmute' : 'Mute'; $('micMute').setAttribute('aria-pressed', String(muted)); if (voiceHall) for (const p of voiceHall.people) { const v = peers.get(p.id); if (v) permit(v, p); } };
 
 $('hallEnter').onclick = guard(async () => { await api('POST', '/v1/orgs/' + org() + '/hall/enter', {}); inHall = true; await people(); });
-$('hallLeave').onclick = guard(async () => { stopVoice(); await api('POST', '/v1/orgs/' + org() + '/hall/leave', {}); inHall = false; await people(); });
+$('hallLeave').onclick = guard(async () => { stopVoice(); stopHall(); await api('POST', '/v1/orgs/' + org() + '/hall/leave', {}); inHall = false; await people(); });
 $('friendAdd').onclick = guard(async () => { const r = await api('POST', '/v1/friends/request', { username: $('friendName').value }); $('friendName').value = ''; say(r.state === 'friend' ? 'You and ' + r.username + ' are now friends.' : 'Request sent to ' + r.username + '.'); await people(); });
 $('partyNew').onclick = guard(async () => { await api('POST', '/v1/parties', { orgId: org() }); await people(); });
 $('partyLeave').onclick = guard(async () => { await api('POST', '/v1/parties/' + party.party.id + '/leave', {}); await people(); });
