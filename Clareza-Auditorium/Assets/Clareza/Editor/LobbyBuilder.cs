@@ -248,15 +248,15 @@ namespace Clareza
             {
                 float y = 8.02f - i * .72f;
                 TextLeft("Schedule room", Spaced(rooms[i]), new Vector3(-5.1f, y, z - .12f), white);
-                TextLeft("Schedule time", Spaced(times[i]), new Vector3(-.3f, y, z - .12f), white);
-                TextLeft("Schedule state", Spaced(states[i]), new Vector3(1.9f, y, z - .12f), white);
+                TextLeft("Schedule time", Spaced(times[i]), new Vector3(0f, y, z - .12f), white);
+                TextLeft("Schedule state", Spaced(states[i]), new Vector3(2.3f, y, z - .12f), white);
             }
         }
         static string Spaced(string s) { return string.Join(" ", s.ToCharArray()); }
         static void TextLeft(string name, string text, Vector3 pos, Color color)
         {
             var g = new GameObject(name); g.transform.SetParent(root, false); g.transform.position = pos;
-            var t = g.AddComponent<HallText>(); t.text = text; t.size = .045f; t.color = color; t.anchor = TextAnchor.MiddleLeft;
+            var t = g.AddComponent<HallText>(); t.text = text; t.size = .04f; t.color = color; t.anchor = TextAnchor.MiddleLeft;
         }
 
         static void Desk()
