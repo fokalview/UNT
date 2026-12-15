@@ -49,7 +49,7 @@ namespace Clareza
             line = Glow(Mat("PrivacyLine", new Color(.96f, .96f, .94f), 0f, .4f), new Color(1f, 1f, .97f) * .9f);
             screen = Glow(Mat("KioskScreen", new Color(.05f, .22f, .16f), 0f, .9f), new Color(.10f, .55f, .38f) * 1.2f);
 
-            Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); People(); Light();
+            Floor(); Piers(); Galleries(); OuterWalls(); Vault(); EndWalls(); Fountain(); Board(); Desk(); Lamps(); Furnish(); Art(); People(); Light();
 
             var visitor = new GameObject("Hall visitor").AddComponent<LobbyPreview>();
             // The visitor's own body, seen in third person. Named so the builder's other people are not mistaken for it.
@@ -439,6 +439,63 @@ namespace Clareza
             c.SetPixels32(cp); File.WriteAllBytes(output, c.EncodeToPNG()); AssetDatabase.ImportAsset(output);
             var imp = AssetImporter.GetAtPath(output) as TextureImporter; if (imp != null && !imp.alphaIsTransparency) { imp.alphaIsTransparency = true; imp.SaveAndReimport(); }
             Object.DestroyImmediate(c); Object.DestroyImmediate(a); return output;
+        }
+
+        // ---- art that is also acoustic treatment ----
+        // Fabric-wrapped absorber panels printed with pieces made from Mikal Brown's photographs (HallArt/). They and
+        // the treatment hidden overhead bring the hall from about 11 s of echo to 1.4 s (Docs/SOUND-DESIGN.md).
+        static void Art()
+        {
+            const string dir = "Assets/Clareza/HallArt/";
+            var works = new Dictionary<string, string>();
+            var listing = AssetDatabase.LoadAssetAtPath<TextAsset>(dir + "works.json");
+            if (listing != null) foreach (Match m in Regex.Matches(listing.text, "\"id\": \"([^\"]+)\",\\s*\"title\": \"([^\"]+)\"")) works[m.Groups[1].Value] = m.Groups[2].Value;
+            var edge = Mat("PanelEdge", new Color(.11f, .12f, .12f), 0f, .05f);
+            int hung = 0;
+            System.Action<string, Vector3, Vector3, float, float, bool, bool> hang = (id, centre, facing, w, h, banner, label) =>
+            {
+                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(dir + id + ".jpg"); if (tex == null) { Debug.LogWarning("HALL_ART missing " + id); return; }
+                var face = Lit.New(Color.white, .06f); face.SetColor("_BaseColor", Color.white); face.SetTexture("_BaseMap", tex);
+                AssetDatabase.DeleteAsset(Dir + "/Art_" + id + ".mat"); AssetDatabase.CreateAsset(face, Dir + "/Art_" + id + ".mat");
+                var turn = Quaternion.LookRotation(facing, Vector3.up);
+                // The panel's depth (100 mm) with a dark fabric edge, then the printed face just in front of it.
+                Box("Panel " + id, centre - facing * (banner ? 0f : .05f), Across(facing, w + .04f, h + .04f, .1f), edge, null, false);
+                Print("Art " + id, centre + facing * (banner ? .051f : .001f), turn, w, h, face);
+                if (banner) Print("Art " + id + " back", centre - facing * .051f, Quaternion.LookRotation(-facing, Vector3.up), w, h, face);
+                if (banner) foreach (float side in new[] { -.42f, .42f }) { var top = centre + turn * new Vector3(side * w, h / 2, 0); Box("Banner wire", top + Vector3.up * .35f, new Vector3(.01f, .7f, .01f), brass, null, false); }
+                if (banner) Box("Banner rod", centre + Vector3.up * (h / 2 + .03f), Across(facing, w + .2f, .05f, .05f), brass, null, false);
+                if (label && works.ContainsKey(id))
+                {
+                    var g = new GameObject("Label " + id); g.transform.SetParent(root, false); g.transform.position = centre + facing * .02f + turn * new Vector3(-(w / 2 - .02f), -h / 2 - .14f, 0); // the viewer's right is the panel's left g.transform.rotation = Quaternion.LookRotation(-facing, Vector3.up);
+                    var t = g.AddComponent<HallText>(); t.text = works[id] + "\nafter a photograph by Mikal Brown"; t.size = .012f; t.color = new Color(.85f, .8f, .7f); t.anchor = TextAnchor.UpperRight; t.surface = lettering;
+                }
+                hung++;
+            };
+            // Entrance wall, facing into the hall: four large panels at eye level and above.
+            foreach (var (id, x) in new[] { ("entrance-1", -13.2f), ("entrance-2", -4.5f), ("entrance-3", 4.5f), ("entrance-4", 13.2f) }) hang(id, new Vector3(x, 3.3f, -15.98f), Vector3.forward, 3.2f, 2.2f, false, true);
+            // Either side of the fountain wall.
+            hang("far-1", new Vector3(-12.0f, 3.1f, 15.98f), Vector3.back, 2.4f, 3.2f, false, true); hang("far-2", new Vector3(12.0f, 3.1f, 15.98f), Vector3.back, 2.4f, 3.2f, false, true);
+            // By the classrooms entrance.
+            hang("right-1", new Vector3(15.83f, 2.4f, -12f), Vector3.left, 2.4f, 1.6f, false, true); hang("right-2", new Vector3(15.83f, 2.4f, 12f), Vector3.left, 2.4f, 1.6f, false, true);
+            // Banners hung from the gallery edges over the two lounges: both faces absorb and both show the art.
+            foreach (var (id, x, z) in new[] { ("banner-1", -9.55f, -10f), ("banner-2", -9.55f, -5f), ("banner-3", 9.55f, -10f), ("banner-4", 9.55f, -5f) })
+                hang(id, new Vector3(x, 3.45f, z), x < 0 ? Vector3.right : Vector3.left, 2.0f, 2.2f, true, false);
+            // Gallery level, on the walls between the arched windows.
+            int k = 1; foreach (float side in new[] { -1f, 1f }) foreach (float z in new[] { -8f, 0f, 8f }) hang("gallery-" + k++, new Vector3(side * 15.92f, Gallery + 2.4f, z), side < 0 ? Vector3.right : Vector3.left, 2.0f, 3.0f, false, false);
+            Debug.Log("HALL_ART hung=" + hung + " titled=" + works.Count);
+        }
+        // Box sizes are along the hall's axes: a panel facing along x is thin in x and wide in z.
+        static Vector3 Across(Vector3 facing, float w, float h, float d) { return Mathf.Abs(facing.x) > .5f ? new Vector3(d, h, w) : new Vector3(w, h, d); }
+        // A flat printed face, 0 to 1 across the picture, facing `turn`'s forward. Seen from the front, the picture's
+        // left edge is on the panel's +x side, so it reads the right way round.
+        static void Print(string name, Vector3 centre, Quaternion turn, float w, float h, Material face)
+        {
+            var m = new Mesh { name = name };
+            m.vertices = new[] { new Vector3(-w / 2, -h / 2, 0), new Vector3(w / 2, -h / 2, 0), new Vector3(w / 2, h / 2, 0), new Vector3(-w / 2, h / 2, 0) };
+            m.uv = new[] { new Vector2(1, 0), new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1) };
+            m.triangles = new[] { 0, 1, 2, 0, 2, 3 }; // seen from in front (the facing side) m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds();
+            var g = new GameObject(name); g.transform.SetParent(root, false); g.transform.SetPositionAndRotation(centre, turn);
+            g.AddComponent<MeshFilter>().sharedMesh = m; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = face; r.shadowCastingMode = ShadowCastingMode.Off; g.isStatic = true;
         }
 
         // ---- people (Microsoft Rocketbox avatars, MIT licence) ----

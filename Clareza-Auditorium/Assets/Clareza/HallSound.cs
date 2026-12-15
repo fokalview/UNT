@@ -7,15 +7,17 @@ namespace Clareza
     //   - levels are set so that a normal voice, 60 dB at 1 m, plays at -20 dBFS (0.1 RMS) at 1 m;
     //   - direct sound falls 6 dB for each doubling of distance (a wide source like the waterfall falls 3 dB until
     //     its width / pi, then 6 dB);
-    //   - the hall is treated to a 2.0 s reverberation time, so every source also fills the room with its echo at a
-    //     level that does not depend on where you stand;
+    //   - the hall is treated (art panels and banners, acoustic plaster overhead, bass absorbers under the galleries)
+    //     to 1.4 s at mid frequencies, so every source fills the room with an echo that does not depend on where you
+    //     stand, except under the galleries and beside the lounge banners, where it is 3 dB lower;
     //   - a pier in the way bends sound around it: about 10 dB quieter and duller above 1.6 kHz; a wall or a floor slab
     //     leaves only what finds a way round: about 25 dB quieter and dull above 700 Hz.
     // Unity does not place sound that a script makes, so the hall's sources ask this instead.
     public static class HallSound
     {
-        public const float ReverbTime = 2.0f;         // seconds, at 500 Hz to 1 kHz
-        public const float EchoAtOneMetre = -17f;     // a source's reverberant level relative to its direct sound at 1 m, dB
+        public const float ReverbTime = 1.4f;         // seconds, at 500 Hz to 1 kHz (2.8 s at 125 Hz, 1.2 s at 4 kHz)
+        public const float EchoAtOneMetre = -19f;     // a source's reverberant level relative to its direct sound at 1 m, dB
+        public const float QuietZone = -3f;           // under the galleries and beside the lounge banners
 
         public static Transform Ear { get { return VisualQuality.Target != null ? VisualQuality.Target.transform : Camera.main != null ? Camera.main.transform : null; } }
 
@@ -60,15 +62,24 @@ namespace Clareza
         public static void Configure(AudioReverbFilter f)
         {
             f.reverbPreset = AudioReverbPreset.User;
-            f.dryLevel = 0f; f.room = 0f; f.roomHF = -500f; f.roomLF = 0f;
-            f.decayTime = ReverbTime; f.decayHFRatio = .7f;      // treble dies away faster, as air and people absorb it
+            f.dryLevel = 0f; f.room = 0f; f.roomHF = -400f;
+            f.decayTime = ReverbTime; f.decayHFRatio = .86f; f.roomLF = 300f; // the treble a little shorter, the bass longer (stone keeps it)
             f.reflectionsDelay = .018f; f.reverbDelay = .03f;     // first reflections from the floor and the near piers
             f.diffusion = 100f; f.density = 100f; f.hfReference = 5000f; f.lfReference = 250f;
+        }
+        // Where the room's echo is selectively damped: under the galleries (a low treated ceiling close overhead) and
+        // within a few metres of the lounge banners.
+        public static bool InQuietZone()
+        {
+            var ear = Ear; if (ear == null) return false; var e = ear.position;
+            if (Mathf.Abs(e.x) > 10.3f && e.y < 5f) return true;
+            foreach (float x in new[] { -9.55f, 9.55f }) if (Mathf.Abs(e.x - x) < 4.5f && e.z > -12.5f && e.z < -2.5f) return true;
+            return false;
         }
         public static void Echo(AudioReverbFilter f, Path p)
         {
             float direct = Mathf.Max(1e-4f, (Mathf.Abs(p.left) + Mathf.Abs(p.right)) * .7071f);
-            float db = EchoAtOneMetre - 20f * Mathf.Log10(direct);
+            float db = EchoAtOneMetre + (InQuietZone() ? QuietZone : 0f) - 20f * Mathf.Log10(direct);
             f.reverbLevel = Mathf.Clamp(db * 100f, -10000f, 2000f); f.reflectionsLevel = Mathf.Clamp((db - 6f) * 100f, -10000f, 1000f);
         }
     }

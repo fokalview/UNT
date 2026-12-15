@@ -241,13 +241,15 @@ const voiceLinked = id => { const v = peers.get(id); return !!v && v.pc.connecti
 // ---------- sound in the room ----------
 // Each voice comes from where that person stands: louder near, quieter far, from the left or the right, softer when they
 // face away, with a little of the stone hall's echo. Hall metres map to the sound scene as (x, height, -z).
-// The hall's acoustics, from its model (Docs/SOUND-DESIGN.md): treated to a 2.0 s reverberation time at mid
-// frequencies (2.5 s in the bass, 1.3 s in the treble), first reflections from the floor and piers within 50 ms, and
-// a 20 ms gap before the tail. A voice's echo fills the room at the same level wherever you stand, 17 dB under its
-// direct sound at 1 m, while the direct sound falls 6 dB for each doubling of distance.
-const ECHO_SEND = Math.pow(10, -17 / 20);
+// The hall's acoustics, from its model (Docs/SOUND-DESIGN.md): treated with art panels, banners, acoustic plaster
+// overhead and bass absorbers under the galleries to 1.4 s at mid frequencies (2.8 s in the deep bass, 1.2 s in the
+// treble), first reflections within 50 ms and a 20 ms gap before the tail. A voice's echo fills the room at the same
+// level wherever you stand, 19 dB under its direct sound at 1 m, and 3 dB less under the galleries and beside the
+// lounge banners. The direct sound falls 6 dB for each doubling of distance.
+const ECHO_SEND = Math.pow(10, -19 / 20), QUIET = Math.pow(10, -3 / 20);
+const quietZone = p => Math.abs(p.x) > 10.3 || (Math.abs(Math.abs(p.x) - 9.55) < 4.5 && p.z > -12.5 && p.z < -2.5);
 function hallEcho(ctx) {
-  const rate = ctx.sampleRate, T = { low: 2.5, mid: 2.0, high: 1.3 }, len = Math.floor(rate * 2.8), ir = ctx.createBuffer(2, len, rate);
+  const rate = ctx.sampleRate, T = { low: 2.8, mid: 1.4, high: 1.2 }, len = Math.floor(rate * 3), ir = ctx.createBuffer(2, len, rate);
   const pre = Math.floor(rate * .02), early = [[.008, .55], [.013, .42], [.019, .38], [.027, .3], [.036, .26], [.048, .2]];
   const kLow = 1 - Math.exp(-2 * Math.PI * 300 / rate), kHigh = 1 - Math.exp(-2 * Math.PI * 3000 / rate);
   for (let ch = 0; ch < 2; ch++) {
@@ -301,7 +303,7 @@ function hearFrom(v, p) {
   const walls = here ? wallsBetween(here, p) : 0; v.walls = walls;
   const reach = p.hear !== 'clear' ? 0 : observer ? 1 : edgeGain(p.distance, voiceHall.earshot);
   v.level.gain.setTargetAtTime(reach * Math.pow(PIER_LOSS, walls), actx.currentTime, .15);
-  v.send.gain.setTargetAtTime(reach * ECHO_SEND, actx.currentTime, .15); // the room's echo reaches you round the piers
+  v.send.gain.setTargetAtTime(reach * ECHO_SEND * (here && quietZone(here) ? QUIET : 1), actx.currentTime, .15); // the room's echo reaches you round the piers
   v.dull.frequency.setTargetAtTime(walls ? PIER_CUTOFF : 12000, actx.currentTime, .1);
 }
 function plug(v, stream) {

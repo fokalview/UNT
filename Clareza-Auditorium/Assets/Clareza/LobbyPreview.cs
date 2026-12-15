@@ -87,8 +87,11 @@ namespace Clareza
             var views = new[] {
                 new[] { new Vector3(-4f, 1.7f, -14f), new Vector3(1f, 4.5f, 8f) },
                 new[] { new Vector3(3.2f, 1.6f, -2.5f), new Vector3(-0.5f, 2.6f, 10f) },
-                new[] { new Vector3(13f, 6.7f, -13f), new Vector3(-3f, 2.5f, 6f) } };
-            string[] names = { "hall-wide", "hall-desk", "hall-balcony" };
+                new[] { new Vector3(13f, 6.7f, -13f), new Vector3(-3f, 2.5f, 6f) },
+                new[] { new Vector3(0f, 1.7f, -3f), new Vector3(0f, 3.4f, -16f) },
+                new[] { new Vector3(-2.5f, 1.7f, -13f), new Vector3(-9.5f, 3.2f, -6.5f) },
+                new[] { new Vector3(-6f, 1.7f, 9f), new Vector3(-12f, 3.1f, 16f) } };
+            string[] names = { "hall-wide", "hall-desk", "hall-balcony", "hall-art-entrance", "hall-art-banners", "hall-art-fountain" };
             third = false;
             for (int i = 0; i < views.Length; i++)
             {
@@ -122,6 +125,10 @@ namespace Clareza
             // From the gallery above, the floor of the gallery is between the visitor and the chatter below.
             Look(new Vector3(-13f, 5f + EyeHeight, 2f), new Vector3(-13f, 1.6f, 6f)); yield return new WaitForSeconds(.3f);
             Debug.Log("HALL_WALLS gallery-above walls=" + groups[0].LastPath.walls);
+            Look(new Vector3(-6.2f, EyeHeight, -7.5f), new Vector3(0, EyeHeight, 0)); yield return null; bool lounge = HallSound.InQuietZone();
+            Look(new Vector3(0f, EyeHeight, 2f), new Vector3(0, EyeHeight, 10)); yield return null; bool nave = HallSound.InQuietZone();
+            Look(new Vector3(13f, EyeHeight, 2f), new Vector3(0, EyeHeight, 10)); yield return null; bool aisle = HallSound.InQuietZone();
+            Debug.Log("HALL_QUIET_ZONES lounge=" + lounge + " nave=" + nave + " under-gallery=" + aisle);
             // The guide greets a visitor who walks up to the desk.
             Look(new Vector3(-.5f, EyeHeight, 2.5f), new Vector3(-.6f, 1.55f, 5.7f)); yield return new WaitForSeconds(2.5f);
             Debug.Log("HALL_GUIDE level=" + guideVoice.LastLevel.ToString("0.0000"));

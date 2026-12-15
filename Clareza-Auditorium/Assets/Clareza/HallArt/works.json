@@ -1,0 +1,92 @@
+[
+ {
+  "id": "entrance-1",
+  "title": "Plumage, colour field",
+  "source": "content/albums/2024-buffalo-zoo/05.webp"
+ },
+ {
+  "id": "entrance-2",
+  "title": "Sand cat, grid",
+  "source": "content/albums/2024-buffalo-zoo/02.webp"
+ },
+ {
+  "id": "entrance-3",
+  "title": "Monument and basin, slid",
+  "source": "content/albums/washington-dc-cherry-blossoms-2026/Untitled-39.webp"
+ },
+ {
+  "id": "entrance-4",
+  "title": "Bison, two inks",
+  "source": "content/albums/2024-buffalo-zoo/06.webp"
+ },
+ {
+  "id": "far-1",
+  "title": "Racing car, four ways",
+  "source": "assets/images/story-machine.webp"
+ },
+ {
+  "id": "far-2",
+  "title": "Looking up, emerald and brass",
+  "source": "content/albums/troy-new-york/09.webp"
+ },
+ {
+  "id": "right-1",
+  "title": "City at dusk, rows",
+  "source": "assets/images/story-culture.webp"
+ },
+ {
+  "id": "right-2",
+  "title": "Skyline, moving",
+  "source": "assets/images/story-place.webp"
+ },
+ {
+  "id": "banner-1",
+  "title": "Tail feathers, falling",
+  "source": "content/albums/2024-buffalo-zoo/10.webp"
+ },
+ {
+  "id": "banner-2",
+  "title": "Golden tamarin, points of light",
+  "source": "content/albums/2024-buffalo-zoo/12.webp"
+ },
+ {
+  "id": "banner-3",
+  "title": "Steering wheel, mirrored",
+  "source": "content/albums/little-speed-shop-car-show/Untitled-19-4.webp"
+ },
+ {
+  "id": "banner-4",
+  "title": "Lilies, posterised",
+  "source": "content/albums/troy-new-york/08.webp"
+ },
+ {
+  "id": "gallery-1",
+  "title": "Church spire, drawn",
+  "source": "content/albums/troy-new-york/01.webp"
+ },
+ {
+  "id": "gallery-2",
+  "title": "Iris, columns",
+  "source": "content/albums/troy-new-york/07.webp"
+ },
+ {
+  "id": "gallery-3",
+  "title": "Monument in green and gold",
+  "source": "content/albums/washington-dc-cherry-blossoms-2026/Untitled-3-6.webp"
+ },
+ {
+  "id": "gallery-4",
+  "title": "Machine, two inks",
+  "source": "assets/images/story-machine.webp"
+ },
+ {
+  "id": "gallery-5",
+  "title": "Cherry blossom, rows",
+  "source": "content/albums/washington-dc-cherry-blossoms-2026/Untitled-2-7.webp"
+ },
+ {
+  "id": "gallery-6",
+  "title": "Bison, colour field",
+  "source": "content/albums/2024-buffalo-zoo/07.webp"
+ }
+]
