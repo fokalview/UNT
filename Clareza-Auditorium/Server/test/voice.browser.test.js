@@ -60,11 +60,14 @@ test('real browser: microphones connect people who may hear each other, and a pr
   await bp.wait("[...peers.values()].every(v => v.sender && v.sender.track === null)");
   await bp.click('#micMute');
 
-  // Ana sits down at a lounge. Ben is outside her circle, so the connection closes on both sides.
+  // Ana sits down at a lounge and starts a private meeting. Ben is outside it, so the connection closes on both sides.
   await s.api.post('/v1/orgs/' + o.org + '/hall/sit', { circle: 'lounge-left' }, ana.token);
+  await ap.click('#meetingToggle');
   await until(ap, "peers.size === 0"); await until(bp, "peers.size === 0");
   await bp.wait("document.getElementById('voiceState').textContent.includes('No one in earshot')");
-  // Ben sits with her and they are connected again.
+  // The seats are closed while it runs. Ana ends it, Ben sits with her, and they are connected again.
+  assert.equal((await s.api.post('/v1/orgs/' + o.org + '/hall/sit', { circle: 'lounge-left' }, ben.token)).status, 409);
+  await ap.click('#meetingToggle');
   await s.api.post('/v1/orgs/' + o.org + '/hall/sit', { circle: 'lounge-left' }, ben.token);
   await until(ap, "document.getElementById('voiceState').textContent.includes('connected with 1 person')");
 

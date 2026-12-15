@@ -24,20 +24,27 @@ Worked out in `Tools/acoustics/final.py`. Reverberation time with 24 people pres
 |---|---|---|---|---|---|---|
 | Bare stone | 11.7 s | 14.5 s | 11.2 s | 8.3 s | 6.4 s | 3.6 s |
 | Art panels and banners only | 7.9 s | 7.6 s | 6.5 s | 5.4 s | 4.5 s | 3.0 s |
-| **Fully treated** | **2.8 s** | **2.1 s** | **1.5 s** | **1.3 s** | **1.3 s** | **1.2 s** |
+| **Fully treated** | **2.7 s** | **2.0 s** | **1.4 s** | **1.2 s** | **1.2 s** | **1.1 s** |
 
 - **Art panels**: 100 mm fabric-wrapped absorbers on a 50 mm gap, printed with pieces made from Mikal Brown's
   photographs. Four on the entrance wall (3.2 × 2.2 m), two beside the fountain (2.4 × 3.2 m), two by the classrooms
   (2.4 × 1.6 m), six on the gallery walls between the windows (2.0 × 3.0 m). 
 - **Banners**: four hung from the gallery edges over the lounges (2.0 × 2.2 m), absorbing on both faces.
   Together the art is 122 m² of absorbing face.
-- **Hidden**: acoustic plaster in the vault coffers and on the gallery ceilings (it looks like plaster), and slatted
-  wood over deep mineral wool under the galleries, which takes care of the bass that stone keeps.
-- **Selective damping**: under the galleries and beside the lounge banners the room's echo is 3 dB lower than in the
-  open nave, so the seating areas are the calm places to talk.
+- **Overhead**: acoustic plaster on the whole vault and the gallery ceilings (it looks like plaster, only completely
+  matte), and oak slats on black felt over deep mineral wool under the galleries, which takes care of the bass that
+  stone keeps. All of it is built in the hall, not only in the numbers.
+- **Lounges**: a felt canopy 4.3 m across hung on brass wires over each table, and a thick wool rug under it.
+- **Selective damping**: inside a lounge's white line the room's echo is **8 dB** lower than in the open nave, voices
+  from beyond the line are **4 dB** quieter and dull above 3.5 kHz (over the sofa backs, under the canopy edge), and the
+  room tone is 3 dB lower. Under the galleries the echo is 3 dB lower.
+- **Private meetings**: anyone seated in a lounge can start one. Then the people inside the line hear only each other:
+  the server connects no one else's voice in either direction, and the free seats close until it ends. The hall
+  itself (water, room tone) drops to a distant hush, 10 to 16 dB down. It ends when someone inside ends it or the last
+  person stands up. Staff observing the hall can still hear it, and everyone is told when an observer is present.
 
-Result: **1.4 s at mid frequencies**, a large stone room that no longer rings. Critical distance (a talker's voice
-equal to the room's echo) is **7.5 m**; a voice's echo sits **19 dB** under its level at 1 m.
+Result: **1.3 s at mid frequencies**, a large stone room that no longer rings. Critical distance (a talker's voice
+equal to the room's echo) is **7.8 m**; a voice's echo sits **19.5 dB** under its level at 1 m (27.5 dB in a lounge).
 
 ## Levels
 Calibration: a normal voice, **60 dB at 1 m, plays at -20 dBFS (0.1 RMS)**. Everything else follows from that.
@@ -48,7 +55,7 @@ Calibration: a normal voice, **60 dB at 1 m, plays at -20 dBFS (0.1 RMS)**. Ever
 | A talker in the lounge groups | 60 dB at 1 m | 0.1 RMS at 1 m |
 | The guide across the desk | 63 dB at 1 m | 0.14 RMS at 1 m |
 | The waterfall | 56 dB at 1 m | 0.063 RMS at 1 m |
-| Each source's echo | 19 dB under its direct sound at 1 m, the same everywhere (3 dB less in the quiet zones) | reverb level set each frame |
+| Each source's echo | 19.5 dB under its direct sound at 1 m (8 dB less in a lounge, 3 dB less under the galleries) | reverb level set each frame |
 
 - Direct sound falls 6 dB for each doubling of distance. The waterfall is 9 m wide, so it falls 3 dB per doubling out
   to 2.9 m, then 6 dB.

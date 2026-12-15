@@ -7,7 +7,10 @@
 // - The hall has numbered instances per organization, each with a capacity. A party arrives in the same
 //   instance; a friend can be followed into theirs.
 // - In the open hall anyone can talk to anyone (an organization can turn that off). Sitting down at a seating
-//   group puts a person inside its circle: people in a circle hear each other, and nobody outside hears them.
+//   group puts a person in its lounge, which is quieter (the room treats it so) but still part of the hall.
+//   Anyone seated there can start a private meeting: then the people in that circle hear only each other, nobody
+//   outside hears them, and the free seats are closed until the meeting ends. It ends when someone seated ends it
+//   or when the last person stands up.
 // - A class is never interrupted. A party can invite someone who is in class, and a leader can gather the party,
 //   but neither moves that person: the only way to be with them is to join their class, under the class's own rules.
 // Seating groups in the hall: seats, and where the table stands (metres, matching the Unity hall). The white line
@@ -210,12 +213,21 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
     if (mod.rank(roleIn(user, orgId)) < mod.rank('teacher')) fail(403, 'This list is for staff.');
     return { items: all('SELECT instance, COUNT(*) AS people, SUM(observer) AS observers FROM hall_presence WHERE org_id = ? AND seen_at >= ? GROUP BY instance ORDER BY instance', orgId, now() - FRESH_MS) };
   }
+  // Private meetings. A meeting belongs to a circle in one hall instance and lasts while someone is seated there.
+  const seatedIn = (orgId, instance, circle) => occupants(orgId, instance).filter(p => p.circle === circle);
+  function meetingOf(p) {
+    if (!p || !p.circle) return null;
+    const m = one('SELECT * FROM hall_meetings WHERE org_id = ? AND instance = ? AND circle = ?', p.org_id, p.instance, p.circle);
+    if (m && !seatedIn(p.org_id, p.instance, p.circle).length) { run('DELETE FROM hall_meetings WHERE org_id = ? AND instance = ? AND circle = ?', p.org_id, p.instance, p.circle); return null; }
+    return m;
+  }
   // Who each person can hear. This is the privacy rule the voice service must follow.
   function hears(me, other, open) {
     if (me.observer) return 'clear';                       // an observer hears everyone in the instance
-    if (other.observer) return me.circle ? 'none' : 'clear'; // and is heard like anyone standing on the open floor
+    const mine = meetingOf(me), theirs = meetingOf(other);
+    if (other.observer) return mine ? 'none' : 'clear';    // and is heard like anyone standing on the open floor
     if (blocked(me.user_id, other.user_id)) return 'none';
-    if (me.circle || other.circle) return me.circle && me.circle === other.circle ? 'clear' : 'none'; // a circle is private both ways
+    if (mine || theirs) return mine && theirs && me.circle === other.circle ? 'clear' : 'none'; // a meeting is private both ways
     if (Math.hypot(me.x - other.x, me.z - other.z) > EARSHOT) return 'none';  // too far away to be heard
     if (open) return 'clear';
     const party = partyOf(me.user_id);
@@ -245,7 +257,8 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
       me: { x: me.x, z: me.z, yaw: me.yaw }, earshot: EARSHOT, ring: RING,
       gather: party && party.gather_instance && party.gather_instance !== me.instance && party.leader_id !== user.id ? { instance: party.gather_instance } : null,
       people: people.filter(p => p.user_id !== user.id).map(p => ({ id: p.user_id, username: p.username, circle: p.circle, observer: !!p.observer, friend: friends(user.id, p.user_id), x: p.x, z: p.z, yaw: p.yaw, distance: round(Math.hypot(p.x - me.x, p.z - me.z)), hear: hears(me, p, openTalk), heardBy: hears(p, me, openTalk) })),
-      circles: Object.entries(CIRCLES).map(([id, c]) => ({ id, seats: c.seats, x: c.x, z: c.z, taken: people.filter(p => p.circle === id).length })) };
+      circles: Object.entries(CIRCLES).map(([id, c]) => { const m = meetingOf({ org_id: orgId, instance: me.instance, circle: id });
+        return { id, seats: c.seats, x: c.x, z: c.z, taken: people.filter(p => p.circle === id).length, meeting: !!m, startedByMe: !!m && m.started_by === user.id }; }) };
   }
   function sit(user, orgId, body) {
     roleIn(user, orgId); mod.assertFree(user, orgId); const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
@@ -257,6 +270,7 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
       const seated = occupants(orgId, me.instance).filter(p => p.circle === circle && p.user_id !== user.id);
       if (seated.some(p => blocked(user.id, p.user_id))) fail(409, 'Those seats are taken.');
       if (seated.length >= CIRCLES[circle].seats) fail(409, 'Those seats are taken.');
+      if (circle !== me.circle && meetingOf({ org_id: orgId, instance: me.instance, circle })) fail(409, 'A private meeting is going on there.');
       // Sitting down takes you to a free seat around the table, facing it.
       const c = CIRCLES[circle], seatOf = p => ((Math.round(Math.atan2(p.z - c.z, p.x - c.x) * 2 / Math.PI) % 4) + 4) % 4;
       const taken = new Set(seated.map(seatOf)); let k = 0; while (taken.has(k) && k < 3) k++;
@@ -264,6 +278,15 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
       run('UPDATE hall_presence SET x = ?, z = ?, yaw = ? WHERE user_id = ?', round(x), round(z), round(((Math.atan2(c.x - x, c.z - z) * 180 / Math.PI) + 360) % 360), user.id);
     }
     run('UPDATE hall_presence SET circle = ?, seen_at = ? WHERE user_id = ?', circle, now(), user.id);
+    return hallState(user, orgId);
+  }
+  // Start or end a private meeting at the circle you are seated in.
+  function meeting(user, orgId, body) {
+    roleIn(user, orgId); mod.assertFree(user, orgId); const me = inHall(user.id); if (!me || me.org_id !== orgId) fail(409, 'Enter the hall first.');
+    if (typeof body.private !== 'boolean') fail(400, 'private must be true or false.');
+    if (!me.circle) fail(409, 'Sit down at a seating group first.');
+    if (body.private) run('INSERT INTO hall_meetings (org_id, instance, circle, started_by, started_at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING', orgId, me.instance, me.circle, user.id, now());
+    else run('DELETE FROM hall_meetings WHERE org_id = ? AND instance = ? AND circle = ?', orgId, me.instance, me.circle);
     return hallState(user, orgId);
   }
   function leaveHall(user) { run('DELETE FROM hall_presence WHERE user_id = ?', user.id); mail.delete(user.id); return { left: true }; }
@@ -357,6 +380,7 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
   route('POST', '/v1/orgs/:org/hall/enter', c => enterHall(c.user, c.p.org, c.body));
   route('GET', '/v1/orgs/:org/hall', c => hallState(c.user, c.p.org));
   route('POST', '/v1/orgs/:org/hall/sit', c => sit(c.user, c.p.org, c.body));
+  route('POST', '/v1/orgs/:org/hall/meeting', c => meeting(c.user, c.p.org, c.body));
   route('POST', '/v1/orgs/:org/hall/leave', c => leaveHall(c.user));
   route('POST', '/v1/orgs/:org/hall/settings', c => setHall(c.user, c.p.org, c.body));
   route('GET', '/v1/orgs/:org/hall/instances', c => instances(c.user, c.p.org));

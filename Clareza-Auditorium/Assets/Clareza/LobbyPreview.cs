@@ -36,7 +36,30 @@ namespace Clareza
             if (body != null) bodyParts = body.GetComponentsInChildren<Renderer>();
             third = PlayerPrefs.GetInt(ViewKey, 0) == 1;
             feet = new Vector3(-4f, 0, -14f); Face(new Vector3(1f, 4.5f, 8f)); Place();
+            for (int i = 0; i < rings.Length; i++) { var g = GameObject.Find("Private circle " + HallSound.LoungeNames[i]); if (g != null) rings[i] = g.GetComponent<Renderer>(); }
             if (Shot) StartCoroutine(Pictures());
+        }
+
+        // A private meeting at the lounge the visitor stands in: P starts and ends it, walking out past the line ends it.
+        // While it runs the ring glows gold, and only the people inside it can be heard.
+        readonly Renderer[] rings = new Renderer[2];
+        void SetMeeting(int lounge)
+        {
+            if (HallSound.Meeting == lounge) return;
+            HallSound.Meeting = lounge; Debug.Log("HALL_MEETING " + (lounge >= 0 ? "started at " + HallSound.LoungeNames[lounge] : "ended"));
+            for (int i = 0; i < rings.Length; i++)
+            {
+                if (rings[i] == null) continue; var m = rings[i].material; bool on = i == lounge;
+                var c = on ? new Color(1f, .78f, .38f) : Color.white; m.SetColor("_BaseColor", c); m.SetColor("_EmissionColor", c * (on ? 2.6f : 1.2f));
+            }
+        }
+        void EndMeetingIfOutside() { if (HallSound.Meeting >= 0 && HallSound.LoungeAt(feet + Vector3.up * EyeHeight) != HallSound.Meeting) SetMeeting(-1); }
+        void OnGUI()
+        {
+            if (Shot) return; int here = HallSound.LoungeAt(feet + Vector3.up * EyeHeight); if (here < 0) return;
+            string say = HallSound.Meeting == here ? "Private meeting: only the people inside this line hear you, and you hear no one else.  P to end it." : "A quiet lounge.  P starts a private meeting here.";
+            var style = new GUIStyle(GUI.skin.box) { fontSize = 16, wordWrap = true, padding = new RectOffset(14, 14, 10, 10) };
+            GUI.Box(new Rect(Screen.width / 2 - 330, Screen.height - 74, 660, 52), say, style);
         }
 
         // Turns to look at a point from where the visitor stands.
@@ -68,6 +91,9 @@ namespace Clareza
             var p = feet + move * Time.deltaTime * (Input.GetKey(KeyCode.LeftShift) ? 6f : 2.5f);
             p.x = Mathf.Clamp(p.x, -9f, 9f); p.z = Mathf.Clamp(p.z, -15f, 12f); feet = new Vector3(p.x, feet.y, p.z);
             Place();
+            int lounge = HallSound.LoungeAt(feet + Vector3.up * EyeHeight);
+            if (Input.GetKeyDown(KeyCode.P) && lounge >= 0) SetMeeting(HallSound.Meeting == lounge ? -1 : lounge);
+            EndMeetingIfOutside();
             if (Input.GetKeyDown(KeyCode.Escape)) Application.Quit();
         }
 
@@ -129,6 +155,16 @@ namespace Clareza
             Look(new Vector3(0f, EyeHeight, 2f), new Vector3(0, EyeHeight, 10)); yield return null; bool nave = HallSound.InQuietZone();
             Look(new Vector3(13f, EyeHeight, 2f), new Vector3(0, EyeHeight, 10)); yield return null; bool aisle = HallSound.InQuietZone();
             Debug.Log("HALL_QUIET_ZONES lounge=" + lounge + " nave=" + nave + " under-gallery=" + aisle);
+            // A lounge, then a private meeting in it. The chatter under the left gallery is outside the lounge: screened,
+            // then cut off. The waterfall turns to a distant hush.
+            Look(new Vector3(-7.4f, EyeHeight, -6.5f), new Vector3(-13f, 1.6f, 2f)); yield return new WaitForSeconds(1.2f);
+            float trim = HallSound.EchoTrim(); var screened = groups[0].LastPath; float fallOpen = waterfall.LastLevel;
+            SetMeeting(0); yield return new WaitForSeconds(1.2f);
+            var shut = groups[0].LastPath; float fallShut = waterfall.LastLevel, hush = HallSound.RoomTone();
+            Debug.Log("HALL_MEETING_TEST lounge-echo=" + trim.ToString("0") + "dB outside-voice screened=" + screened.screened + " gain=" + (screened.left + screened.right).ToString("0.000") +
+                " in-meeting gain=" + (shut.left + shut.right).ToString("0.000") + " shut=" + shut.shut + " waterfall " + fallOpen.ToString("0.0000") + "->" + fallShut.ToString("0.0000") + " room-tone x" + hush.ToString("0.00"));
+            Look(new Vector3(0f, EyeHeight, 2f), new Vector3(0, EyeHeight, 10)); EndMeetingIfOutside(); yield return null;
+            Debug.Log("HALL_MEETING_TEST walked-out meeting=" + HallSound.Meeting);
             // The guide greets a visitor who walks up to the desk.
             Look(new Vector3(-.5f, EyeHeight, 2.5f), new Vector3(-.6f, 1.55f, 5.7f)); yield return new WaitForSeconds(2.5f);
             Debug.Log("HALL_GUIDE level=" + guideVoice.LastLevel.ToString("0.0000"));

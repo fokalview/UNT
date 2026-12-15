@@ -108,7 +108,7 @@ test('an observer hears every circle, is heard like anyone on the open floor, an
   const { o, teacher, enforcer, ana, ben } = await school(s); const H = '/v1/orgs/' + o.org + '/hall';
   assert.equal((await s.api.post(H + '/enter', { observe: true }, teacher.token)).status, 403);
   for (const p of [ana, ben]) await s.api.post(H + '/enter', {}, p.token);
-  await s.api.post(H + '/sit', { circle: 'lounge-left' }, ana.token);
+  await s.api.post(H + '/sit', { circle: 'lounge-left' }, ana.token); await s.api.post(H + '/meeting', { private: true }, ana.token);
   assert.equal((await s.api.post('/v1/users/' + enforcer.id + '/block', {}, ben.token)).status, 200);
   const look = (await s.api.post(H + '/enter', { observe: true, instance: 1 }, enforcer.token)).body;
   assert.equal(look.observer, true);
@@ -116,7 +116,7 @@ test('an observer hears every circle, is heard like anyone on the open floor, an
   const anaView = (await s.api.get(H, ana.token)).body, benView = (await s.api.get(H, ben.token)).body;
   assert.equal(anaView.observed, true); assert.equal(benView.observed, true); // even the person who blocked them sees them
   const seen = v => v.people.find(p => p.id === enforcer.id);
-  assert.deepEqual([seen(anaView).observer, seen(anaView).hear, seen(anaView).heardBy], [true, 'none', 'clear']); // seated: hears no one outside, but is heard by the observer
+  assert.deepEqual([seen(anaView).observer, seen(anaView).hear, seen(anaView).heardBy], [true, 'none', 'clear']); // in a private meeting: hears no one outside, but is heard by the observer
   assert.equal((await s.api.post(H + '/sit', { circle: 'lounge-right' }, enforcer.token)).status, 409);
   assert.deepEqual((await s.api.get(H + '/instances', teacher.token)).body.items, [{ instance: 1, people: 3, observers: 1 }]);
   assert.equal((await s.api.get(H + '/instances', ana.token)).status, 403);
@@ -142,12 +142,13 @@ test('voice messages pass only between people who may hear each other', async t 
   const got = (await s.api.get(H + '/signals', ben.token)).body.items;
   assert.deepEqual(got.map(m => [m.from, m.kind]), [[ana.id, 'offer'], [ana.id, 'ice']]);
   assert.equal((await s.api.get(H + '/signals', ben.token)).body.items.length, 0); // collected once
-  // Ana sits down: Ben is outside her circle, so they cannot connect, but either can still hang up.
-  await s.api.post(H + '/sit', { circle: 'lounge-left' }, ana.token);
+  // Ana sits down and starts a private meeting: Ben is outside it, so they cannot connect, but either can still hang up.
+  await s.api.post(H + '/sit', { circle: 'lounge-left' }, ana.token); await s.api.post(H + '/meeting', { private: true }, ana.token);
   assert.equal((await send(ben, ana)).status, 403);
   assert.equal((await send(ana, teacher)).status, 403);
   assert.equal((await send(ben, ana, 'bye')).status, 200);
-  await s.api.post(H + '/sit', { circle: 'lounge-left' }, ben.token);
+  await s.api.post(H + '/meeting', { private: false }, ana.token);
+  await s.api.post(H + '/sit', { circle: 'lounge-left' }, ben.token); await s.api.post(H + '/meeting', { private: true }, ben.token);
   assert.equal((await send(ben, ana, 'answer')).status, 200);
 });
 

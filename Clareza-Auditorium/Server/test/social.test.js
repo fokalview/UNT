@@ -106,7 +106,7 @@ test('hall: instances fill and open, friends and parties arrive together, presen
   assert.equal((await s.api.post(H + '/enter', {}, cal.token)).body.instance, 1);
 });
 
-test('circles: seated people hear each other and nobody outside hears them; open talk can be turned off', async t => {
+test('circles: a lounge is part of the hall until someone starts a private meeting; open talk can be turned off', async t => {
   const s = await start(); t.after(s.stop);
   const { o, teacher, ana, ben, cal, dee, eli, H } = await school(s);
   for (const p of [ana, ben, cal, dee, eli, teacher]) await s.api.post(H + '/enter', {}, p.token);
@@ -118,9 +118,23 @@ test('circles: seated people hear each other and nobody outside hears them; open
   await s.api.post(H + '/sit', { circle: 'lounge-left' }, ben.token);
   await s.api.post(H + '/sit', { circle: 'lounge-right' }, cal.token);
   assert.equal(await hear(ana, ben), 'clear');
-  assert.deepEqual([await hear(ana, cal), await hear(cal, ana)], ['none', 'none']);   // two different circles
+  assert.deepEqual([await hear(ana, dee), await hear(dee, ana), await hear(ana, cal)], ['clear', 'clear', 'clear']); // just sitting: still the hall
+  // Only someone seated there can start a meeting.
+  assert.equal((await s.api.post(H + '/meeting', { private: true }, dee.token)).status, 409);
+  assert.equal((await s.api.post(H + '/meeting', { private: 'yes' }, ana.token)).status, 400);
+  const started = (await s.api.post(H + '/meeting', { private: true }, ana.token)).body;
+  assert.deepEqual(started.circles.find(c => c.id === 'lounge-left'), { id: 'lounge-left', seats: 4, x: -6.2, z: -7.5, taken: 2, meeting: true, startedByMe: true });
+  assert.equal(await hear(ana, ben), 'clear');
+  assert.deepEqual([await hear(ana, cal), await hear(cal, ana)], ['none', 'none']);   // a meeting and another circle
   assert.deepEqual([await hear(dee, ana), await hear(ana, dee)], ['none', 'none']);   // outside cannot hear in, inside cannot hear out
   assert.equal(await hear(dee, eli), 'clear');
+  assert.equal(await hear(dee, cal), 'clear');                                         // the other lounge is still open
+  // The meeting's free seats are closed; its own people can still change seats.
+  assert.equal((await s.api.post(H + '/sit', { circle: 'lounge-left' }, dee.token)).status, 409);
+  assert.equal((await s.api.post(H + '/sit', { circle: 'lounge-left' }, ben.token)).status, 200);
+  // Anyone in it can end it; then the lounge opens to the hall again.
+  assert.equal((await s.api.post(H + '/meeting', { private: false }, ben.token)).body.circles.find(c => c.id === 'lounge-left').meeting, false);
+  assert.equal(await hear(dee, ana), 'clear');
   // Four seats, then full.
   await s.api.post(H + '/sit', { circle: 'lounge-left' }, dee.token); await s.api.post(H + '/sit', { circle: 'lounge-left' }, eli.token);
   assert.equal((await s.api.post(H + '/sit', { circle: 'lounge-left' }, teacher.token)).status, 409);
@@ -136,7 +150,14 @@ test('circles: seated people hear each other and nobody outside hears them; open
   assert.equal(await hear(eli, teacher), 'none');
   await befriend(s, eli, teacher);
   assert.equal(await hear(eli, teacher), 'clear');
-  assert.equal(await hear(ana, ben), 'clear'); // a circle still works
+  assert.equal(await hear(ana, ben), 'none');  // just sitting together is the open floor, so it follows the same rule
+  await s.api.post(H + '/meeting', { private: true }, ana.token);
+  assert.equal(await hear(ana, ben), 'clear'); // a meeting carries its own people
+  assert.equal(await hear(ana, eli), 'none');
+  // A meeting ends when the last person stands up.
+  for (const p of [ana, ben, dee]) await s.api.post(H + '/sit', { circle: null }, p.token);
+  await s.api.post(H + '/sit', { circle: 'lounge-left' }, eli.token);
+  assert.equal((await s.api.get(H, eli.token)).body.circles.find(c => c.id === 'lounge-left').meeting, false);
 });
 
 test('party and class: a class is never interrupted; the way to a friend in class is to join the class', async t => {
@@ -218,7 +239,8 @@ test('positions: people walk the hall, voices stop carrying past earshot, and wa
   for (const seat of seats.map(JSON.parse)) assert.ok(Math.abs(Math.hypot(seat.x + 6.2, seat.z + 7.5) - 1.5) < .01);
   // Ben is seated across the hall from where he stood, so he and Ana now hear each other.
   assert.equal((await view(ana)).people.find(p => p.id === ben.id).hear, 'clear');
-  // Walking a step stays seated; walking out past the white line stands you up.
+  // In a private meeting, walking a step stays seated; walking out past the white line stands you up and out of it.
+  await s.api.post(H + '/meeting', { private: true }, ana.token);
   const a0 = (await view(ana)).me;
   assert.equal((await s.api.post(H + '/move', { x: a0.x + .5, z: a0.z, yaw: 0 }, ana.token)).body.circle, 'lounge-left');
   assert.equal((await s.api.post(H + '/move', { x: -6.2, z: -2, yaw: 0 }, ana.token)).body.circle, null);

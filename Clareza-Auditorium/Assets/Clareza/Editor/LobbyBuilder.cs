@@ -25,7 +25,7 @@ namespace Clareza
         const float Rise = 4f;     // vault height above that
         const string Dir = "Assets/Clareza/Lobby";
 
-        static Transform root; static Material cream, green, brass, plaster, dark, glass, sky, water, lamp, screen, floorDark, lettering, line;
+        static Transform root; static Material cream, green, brass, plaster, acoustic, felt, slat, canopy, rug, dark, glass, sky, water, lamp, screen, floorDark, lettering, line;
 
         public static string Create()
         {
@@ -39,6 +39,12 @@ namespace Clareza
             floorDark = Mat("FloorInlay", new Color(.16f, .24f, .20f), 0f, .9f, tex + "marble_01", 1.7f);
             brass = Mat("Brass", new Color(.83f, .62f, .30f), 1f, .78f);
             plaster = Mat("Plaster", new Color(.95f, .92f, .86f), 0f, .18f, tex + "white_plaster_02", 2.5f);
+            // The acoustic treatment (Docs/SOUND-DESIGN.md). Acoustic plaster looks like plaster, only flatter: no sheen at all.
+            acoustic = Mat("AcousticPlaster", new Color(.94f, .91f, .85f), 0f, .02f, tex + "white_plaster_02", 4f);
+            felt = Mat("BlackFelt", new Color(.035f, .035f, .04f), 0f, 0f);                   // behind the slats, over mineral wool
+            slat = Mat("OakSlat", new Color(.55f, .38f, .22f), 0f, .32f);
+            canopy = Mat("CanopyFelt", new Color(.14f, .27f, .21f), 0f, 0f);                 // the lounge canopies, in the hall's green
+            rug = Mat("LoungeRug", new Color(.30f, .24f, .19f), 0f, 0f);
             dark = Mat("BoardBlack", new Color(.03f, .03f, .035f), 0f, .35f);
             var textShader = Shader.Find("Clareza/HallText");
             if (textShader != null) { AssetDatabase.DeleteAsset(Dir + "/Lettering.mat"); lettering = new Material(textShader); AssetDatabase.CreateAsset(lettering, Dir + "/Lettering.mat"); } else lettering = null;
@@ -172,8 +178,11 @@ namespace Clareza
                 for (float z = -Half + .6f; z < Half; z += .45f)
                     if (Mathf.Abs(Mathf.Repeat(z + Half + 4f, 8f) - 4f) < 3.3f)
                         Box("Baluster", new Vector3(side * (Nave - .05f), Gallery + .65f, z), new Vector3(.035f, .9f, .035f), brass, null, false);
-                Box("Gallery ceiling", new Vector3(mid, Spring + .15f, 0), new Vector3(width + .6f, .3f, Half * 2), plaster);
-                Box("Aisle ceiling", new Vector3(mid, Gallery - .42f, 0), new Vector3(width, .04f, Half * 2), plaster, null, false);
+                Box("Gallery ceiling", new Vector3(mid, Spring + .15f, 0), new Vector3(width + .6f, .3f, Half * 2), acoustic);
+                // Under the gallery: oak slats on black felt over deep mineral wool, the hall's bass absorber.
+                Box("Aisle ceiling felt", new Vector3(mid, Gallery - .42f, 0), new Vector3(width, .04f, Half * 2), felt, null, false);
+                for (float x = Nave + .12f; x < Outer - .05f; x += .11f)
+                    Box("Aisle ceiling slat", new Vector3(side * x, Gallery - .48f, 0), new Vector3(.045f, .07f, Half * 2), slat, null, false);
             }
         }
 
@@ -237,7 +246,7 @@ namespace Clareza
             const int n = 28; var v = new List<Vector3>(); var t = new List<int>(); var uv = new List<Vector2>(); float run = 0;
             for (int i = 0; i <= n; i++) { float a = Mathf.PI * i / n; if (i > 0) run += (Arc(a, 0) - Arc(Mathf.PI * (i - 1) / n, 0)).magnitude; v.Add(Arc(a, -Half)); v.Add(Arc(a, Half)); uv.Add(new Vector2(run, -Half)); uv.Add(new Vector2(run, Half)); }
             for (int i = 0; i < n; i++) { int k = i * 2; t.AddRange(new[] { k, k + 1, k + 2, k + 1, k + 3, k + 2 }); }
-            var m = new Mesh(); m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); Shape("Vault", m, plaster);
+            var m = new Mesh(); m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0); Shape("Vault", m, acoustic);
             // Ribs across and along the vault give it its coffered grid.
             for (float z = -Half; z <= Half; z += 4f)
                 for (int i = 0; i < n; i++)
@@ -348,9 +357,14 @@ namespace Clareza
             {
                 // A lounge group on each side of the nave, near the entrance.
                 var table = new Vector3(side * 6.2f, 0, -7.5f);
-                // The white line on the floor around a seating group marks its private circle: people seated inside it
-                // hear each other and are not heard outside it. The server's ids for these are lounge-left and lounge-right.
+                // The white line on the floor around a seating group marks its lounge. Inside it the hall is quieter, and anyone
+                // there can start a private meeting: then only the people inside the line hear each other, and the line glows
+                // gold. The server's ids for these are lounge-left and lounge-right.
                 var ring = Shape(side < 0 ? "Private circle lounge-left" : "Private circle lounge-right", Ring(3.1f, .07f), line, false); ring.transform.position = table + Vector3.up * .012f;
+                // The lounge's own treatment: a felt canopy hung over the table and a thick rug under it.
+                Disc("Lounge canopy", table + Vector3.up * 3.05f, 2.15f, .08f, canopy, true);
+                foreach (float a in new[] { 45f, 135f, 225f, 315f }) { var at = table + Quaternion.Euler(0, a, 0) * Vector3.forward * 1.9f; Box("Canopy wire", at + Vector3.up * 8.1f, new Vector3(.012f, 10f, .012f), brass, null, false); }
+                Disc("Lounge rug", table + Vector3.up * .0075f, 2.6f, .015f, rug, false);
                 Model("coffee_table_round_01", table, 0, .42f);
                 Model("sofa_03", table + new Vector3(side * 1.9f, 0, 0), side > 0 ? 90 : -90, .82f);
                 foreach (float dz in new[] { -1.7f, 1.7f }) { var seat = table + new Vector3(side * -.5f, 0, dz); Model("modern_arm_chair_01", seat, Quaternion.LookRotation(seat - table).eulerAngles.y, .8f); }
@@ -361,6 +375,13 @@ namespace Clareza
             }
         }
 
+        // A round flat piece (canopy, rug): a cylinder this wide and this thick, with no collider.
+        static void Disc(string name, Vector3 centre, float radius, float thickness, Material mat, bool shadow)
+        {
+            var g = GameObject.CreatePrimitive(PrimitiveType.Cylinder); g.name = name; Object.DestroyImmediate(g.GetComponent<Collider>());
+            g.transform.SetParent(root, false); g.transform.position = centre; g.transform.localScale = new Vector3(radius * 2, thickness / 2, radius * 2);
+            var r = g.GetComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = shadow ? ShadowCastingMode.On : ShadowCastingMode.Off; g.isStatic = true;
+        }
         // A flat ring lying on the floor.
         static Mesh Ring(float radius, float width)
         {

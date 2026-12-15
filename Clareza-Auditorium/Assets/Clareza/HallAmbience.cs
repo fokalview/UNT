@@ -17,6 +17,7 @@ namespace Clareza
         const int Voices = 7;
 
         public static bool On = true;            // the hall's murmuring groups follow the same switch
+        float tone = 1f, toneWant = 1f;     // the room tone's level where the visitor stands (lounge, meeting)
         volatile bool on; float fade;            // fade avoids a click when the sound starts or stops
         float rate = 48000f; System.Random random = new System.Random(7);
         float p0, p1, p2;                        // the pink noise filter's memory
@@ -38,6 +39,7 @@ namespace Clareza
 
         void Update()
         {
+            toneWant = HallSound.RoomTone();
             if (Input.GetKeyDown(KeyCode.M)) { on = !on; On = on; PlayerPrefs.SetInt(Key, on ? 1 : 0); PlayerPrefs.Save(); Debug.Log("HALL_SOUND on=" + on); }
         }
 
@@ -62,7 +64,8 @@ namespace Clareza
                 }
                 murmurL1 += (left - murmurL1) * muffle; murmurL2 += (murmurL1 - murmurL2) * muffle;
                 murmurR1 += (right - murmurR1) * muffle; murmurR2 += (murmurR1 - murmurR2) * muffle;
-                float bed = pink * NoiseLevel;
+                tone += (toneWant - tone) * .00005f;     // eases over about half a second
+                float bed = pink * NoiseLevel * tone;
                 float l = (bed + murmurL2 * MurmurLevel * 16f * Spread) * fade, r = (bed + murmurR2 * MurmurLevel * 16f * Spread) * fade;
                 if (channels == 1) data[n] += (l + r) * .5f;
                 else { data[n] += l; data[n + 1] += r; }

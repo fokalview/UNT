@@ -20,12 +20,19 @@ test('real browser: friends, a party, the hall and a private circle on the lobby
   await bp.wait(text('friendList') + ".includes('wants to be friends')");
   await bp.button('#friendList', 'Accept'); await bp.wait(text('friendList') + ".includes('offline')"); // Ana is not in the hall yet
 
-  // Ana joins Ben in the hall from her friends list, sits down, and is private from Ben on the open floor.
+  // Ana joins Ben in the hall from her friends list and sits at a lounge: still part of the hall. She starts a private
+  // meeting and is cut off from Ben on the open floor; he joins her table after she ends it, and they start one together.
   await ap.click('#hallEnter'); await ap.wait(text('hallPeople') + ".includes('you can talk')");
   assert.match(await ap.eval(text('hallPeople')), new RegExp((await name(ben)) + ' \\(friend\\) — open floor, you can talk'));
-  await ap.button('#seats', 'Sit at lounge left (0/4)'); await ap.wait(text('hallWhere') + ".includes('seated, private')");
+  await ap.button('#seats', 'Sit at lounge left (0/4)'); await ap.wait(text('hallWhere') + ".includes('seated at a lounge')");
+  assert.match(await ap.eval(text('hallPeople')), /open floor, you can talk/);
+  await ap.click('#meetingToggle'); await ap.wait(text('hallWhere') + ".includes('in a private meeting')");
   assert.match(await ap.eval(text('hallPeople')), /open floor, cannot hear you/);
-  await bp.eval("[...document.querySelectorAll('#seats button')].find(b => b.textContent.startsWith('Sit at lounge left')).click()"); // his page has not polled yet, so the count on the button is old await bp.wait(text('hallPeople') + ".includes('seated, you can talk')");
+  assert.equal(await ap.eval("document.getElementById('meetingToggle').textContent"), 'End the private meeting');
+  await ap.click('#meetingToggle'); await ap.wait(text('hallWhere') + ".includes('seated at a lounge')");
+  await bp.eval("people().then(() => [...document.querySelectorAll('#seats button')].find(b => b.textContent.startsWith('Sit at lounge left')).click())");
+  await bp.wait("!document.getElementById('meetingRow').hidden"); await bp.click('#meetingToggle');
+  await ap.eval("people(); 0"); await ap.wait(text('hallWhere') + ".includes('in a private meeting')"); // his page has not polled yet, so the count on the button is old await bp.wait(text('hallPeople') + ".includes('seated, you can talk')");
 
   if (process.env.CLAREZA_TEST_ARTIFACTS) { // a picture of the panel, for the person reviewing the work
     await ap.eval("document.getElementById('peopleTitle').scrollIntoView(); people(); 0"); await ap.wait(text('hallPeople') + ".includes('seated, you can talk')");

@@ -33,7 +33,7 @@ namespace Clareza
 
         void Update()
         {
-            var p = HallSound.From(transform.position, 1f, LineTo);
+            var p = HallSound.From(transform.position, 1f, LineTo, false);
             wantL = p.left; wantR = p.right; wantCut = p.cutoff;
             if (echo != null) HallSound.Echo(echo, p);
         }

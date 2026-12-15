@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS bans (
 CREATE TABLE IF NOT EXISTS hall_presence (
   user_id TEXT PRIMARY KEY REFERENCES users(id), org_id TEXT NOT NULL REFERENCES orgs(id), instance INTEGER NOT NULL,
   circle TEXT, seen_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hall_meetings (
+  org_id TEXT NOT NULL REFERENCES orgs(id), instance INTEGER NOT NULL, circle TEXT NOT NULL,
+  started_by TEXT NOT NULL REFERENCES users(id), started_at INTEGER NOT NULL, PRIMARY KEY (org_id, instance, circle));
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL REFERENCES users(id),
   kind TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued','running','ready','failed')),
