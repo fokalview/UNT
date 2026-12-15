@@ -1,4 +1,4 @@
-param([switch]$EnableAI)
+param([switch]$EnableAI, [switch]$Hall)
 $ErrorActionPreference = 'Stop'
 $projectDir = $PSScriptRoot
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
@@ -15,7 +15,7 @@ $existing = $false
 try { $health = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47831/health' -ContentType 'application/json' -Body '{}' -TimeoutSec 2; $existing = $health.ready } catch {}
 if ($existing -and ($health.serviceVersion -ne 4 -or !$health.accountsReady)) { throw "An older Clareza service is running on port 47831. Close the previous Clareza launcher/session and relaunch this version. This service cannot sign you in." }
 if ($existing -and $EnableAI) { throw 'A Clareza service is already running. Close the previous Clareza launcher/session before enabling AI.' }
-$serviceProcess = $null; $voiceProcess = $null
+$serviceProcess = $null; $voiceProcess = $null; $hallProcess = $null
 try {
     # The free natural voice (Tools\tts, installed by Install-Voice.ps1). Without it narration uses the Windows voice.
     $voicePython = Join-Path $projectDir 'Tools\tts\venv\Scripts\python.exe'
@@ -34,13 +34,27 @@ try {
         }
         if (-not $ready) { throw 'The local narration/AI service did not start.' }
     }
+    # The hall server (Server\server.js): accounts, friends, parties and the hall itself, for the app and the web lobby
+    # (http://127.0.0.1:8787/lobby). Its database lives beside the local accounts, outside the application folder.
+    # Set CLAREZA_SERVER to use a hall server somewhere else instead.
+    if (-not $env:CLAREZA_SERVER) {
+        $hallUp = $false; try { Invoke-RestMethod -Uri 'http://127.0.0.1:8787/v1/voice/config' -TimeoutSec 2 | Out-Null; $hallUp = $true } catch { if ($_.Exception.Response) { $hallUp = $true } }
+        if (-not $hallUp) {
+            $dataDir = Join-Path $env:LOCALAPPDATA 'Clareza\Server'; New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+            $env:CLAREZA_DB = Join-Path $dataDir 'clareza.db'
+            $hallProcess = Start-Process -FilePath $nodePath -ArgumentList ('"' + (Join-Path $projectDir 'Server\server.js') + '"') -WindowStyle Hidden -PassThru
+            for ($attempt = 0; $attempt -lt 40; $attempt++) { Start-Sleep -Milliseconds 250; try { Invoke-RestMethod -Uri 'http://127.0.0.1:8787/v1/voice/config' -TimeoutSec 1 | Out-Null; break } catch { if ($_.Exception.Response) { break } } }
+        }
+    }
     # The service already inherited its key; keep it out of the Unity process.
     Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:CLAREZA_TTS_KEY -ErrorAction SilentlyContinue
-    Start-Process -FilePath (Join-Path $projectDir 'Build\Windows\Clareza.exe') -Wait
+    $appArgs = @(); if ($Hall) { $appArgs += '--hall' }
+    if ($appArgs.Count) { Start-Process -FilePath (Join-Path $projectDir 'Build\Windows\Clareza.exe') -ArgumentList $appArgs -Wait } else { Start-Process -FilePath (Join-Path $projectDir 'Build\Windows\Clareza.exe') -Wait }
 } finally {
     if ($null -ne $serviceProcess -and -not $serviceProcess.HasExited) { Stop-Process -Id $serviceProcess.Id -ErrorAction SilentlyContinue }
     if ($null -ne $voiceProcess -and -not $voiceProcess.HasExited) { Stop-Process -Id $voiceProcess.Id -ErrorAction SilentlyContinue }
+    if ($null -ne $hallProcess -and -not $hallProcess.HasExited) { Stop-Process -Id $hallProcess.Id -ErrorAction SilentlyContinue }
     if ($EnableAI) { Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue }
 }
 
