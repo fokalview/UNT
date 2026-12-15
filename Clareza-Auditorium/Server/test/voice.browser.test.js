@@ -47,7 +47,7 @@ test('real browser: microphones connect people who may hear each other, and a pr
   await put(ana, -12.5, 0, 90); await put(ben, -7.5, 0, 270); await settle();
   const walled = Math.max(...await level(ap));
   assert.equal(await ap.eval("[...peers.values()][0].walls"), 1);
-  assert.equal(await ap.eval("Math.round([...peers.values()][0].dull.frequency.value)"), 900);
+  assert.equal(await ap.eval("Math.round([...peers.values()][0].dull.frequency.value)"), 1600);
   assert.ok(open > walled * 1.6, 'a pier in between muffles the voice: ' + [open, walled]);
   assert.match(await ap.eval("document.getElementById('hallPeople').innerText"), /5 m, ahead, behind a pier/);
   t.diagnostic('pier: clear ' + open.toFixed(4) + ' behind ' + walled.toFixed(4));

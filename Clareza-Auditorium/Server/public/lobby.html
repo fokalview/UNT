@@ -241,21 +241,41 @@ const voiceLinked = id => { const v = peers.get(id); return !!v && v.pc.connecti
 // ---------- sound in the room ----------
 // Each voice comes from where that person stands: louder near, quieter far, from the left or the right, softer when they
 // face away, with a little of the stone hall's echo. Hall metres map to the sound scene as (x, height, -z).
+// The hall's acoustics, from its model (Docs/SOUND-DESIGN.md): treated to a 2.0 s reverberation time at mid
+// frequencies (2.5 s in the bass, 1.3 s in the treble), first reflections from the floor and piers within 50 ms, and
+// a 20 ms gap before the tail. A voice's echo fills the room at the same level wherever you stand, 17 dB under its
+// direct sound at 1 m, while the direct sound falls 6 dB for each doubling of distance.
+const ECHO_SEND = Math.pow(10, -17 / 20);
+function hallEcho(ctx) {
+  const rate = ctx.sampleRate, T = { low: 2.5, mid: 2.0, high: 1.3 }, len = Math.floor(rate * 2.8), ir = ctx.createBuffer(2, len, rate);
+  const pre = Math.floor(rate * .02), early = [[.008, .55], [.013, .42], [.019, .38], [.027, .3], [.036, .26], [.048, .2]];
+  const kLow = 1 - Math.exp(-2 * Math.PI * 300 / rate), kHigh = 1 - Math.exp(-2 * Math.PI * 3000 / rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch); let low = 0, under = 0, energy = 0;
+    early.forEach(([t, g], k) => { d[Math.floor(rate * t) + (k % 2 === ch ? 0 : 7)] += g * (k % 2 ? -1 : 1); });
+    for (let i = pre; i < len; i++) {
+      const t = (i - pre) / rate, x = Math.random() * 2 - 1; low += (x - low) * kLow; under += (x - under) * kHigh;
+      const lo = low, hi = x - under, mid = under - low, decay = T => Math.exp(-6.91 * t / T); // 60 dB down after T seconds
+      d[i] += (lo * 1.6 * decay(T.low) + mid * decay(T.mid) + hi * decay(T.high)) * Math.min(1, t / .01);
+    }
+    for (let i = 0; i < len; i++) energy += d[i] * d[i];
+    const norm = 1 / Math.sqrt(energy); for (let i = 0; i < len; i++) d[i] *= norm; // the echo carries the same energy as what goes in
+  }
+  return ir;
+}
 let actx = null, echo = null;
 function room() {
   if (actx) return actx;
   actx = new AudioContext();
-  // The hall's echo: a short burst of fading noise, about two seconds long, like a large stone room.
-  const rate = actx.sampleRate, len = Math.floor(rate * 2.1), ir = actx.createBuffer(2, len, rate);
-  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.4) * Math.min(1, i / (rate * .015)); }
-  const conv = actx.createConvolver(); conv.buffer = ir; echo = actx.createGain(); echo.gain.value = .16;
+  const conv = actx.createConvolver(); conv.normalize = false; conv.buffer = hallEcho(actx); echo = actx.createGain(); echo.gain.value = 1;
   echo.connect(conv).connect(actx.destination);
   return actx;
 }
 const FADE = 4; // the last metres before earshot, over which a voice fades to nothing
 // Solid things on the hall floor that stand between people: the piers holding up the galleries (1.2 m square).
-// Each one in the way lets about a third of a voice through and takes off its brightness, as the Unity hall does.
+// Sound bends round one; what reaches you is quieter and duller, as in the Unity hall.
 const PIERS = []; for (const x of [-10, 10]) for (let z = -16; z <= 16; z += 8) PIERS.push({ x, z, h: .6 });
+const PIER_LOSS = Math.pow(10, -10 / 20), PIER_CUTOFF = 1600; // sound bending round a 1.2 m pier: about 10 dB quieter, dull above 1.6 kHz
 function crosses(ax, az, bx, bz, r) { // does the segment a-b pass through the square r? (clipping the segment against its sides)
   let t0 = 0, t1 = 1; const dx = bx - ax, dz = bz - az;
   for (const [p, q] of [[-dx, ax - (r.x - r.h)], [dx, (r.x + r.h) - ax], [-dz, az - (r.z - r.h)], [dz, (r.z + r.h) - az]]) {
@@ -277,19 +297,22 @@ function hearFrom(v, p) {
   const a = p.yaw * Math.PI / 180, observer = voiceHall && voiceHall.observer;
   setVec([v.panner.positionX, v.panner.positionY, v.panner.positionZ], p.x, 1.6, -p.z);
   setVec([v.panner.orientationX, v.panner.orientationY, v.panner.orientationZ], Math.sin(a), 0, -Math.cos(a));
-  v.panner.rolloffFactor = observer ? 0 : 1.3; // an observer listens in at a steady level wherever they stand
+  v.panner.rolloffFactor = observer ? 0 : 1; // an observer listens in at a steady level wherever they stand
   const walls = here ? wallsBetween(here, p) : 0; v.walls = walls;
-  const g = (p.hear !== 'clear' ? 0 : observer ? 1 : edgeGain(p.distance, voiceHall.earshot)) * Math.pow(.35, walls);
-  v.level.gain.setTargetAtTime(g, actx.currentTime, .15);
-  v.dull.frequency.setTargetAtTime(walls ? 900 : 12000, actx.currentTime, .1);
+  const reach = p.hear !== 'clear' ? 0 : observer ? 1 : edgeGain(p.distance, voiceHall.earshot);
+  v.level.gain.setTargetAtTime(reach * Math.pow(PIER_LOSS, walls), actx.currentTime, .15);
+  v.send.gain.setTargetAtTime(reach * ECHO_SEND, actx.currentTime, .15); // the room's echo reaches you round the piers
+  v.dull.frequency.setTargetAtTime(walls ? PIER_CUTOFF : 12000, actx.currentTime, .1);
 }
 function plug(v, stream) {
   v.audio.srcObject = stream; v.audio.muted = true; // Chrome only feeds a remote voice into the sound scene while an element is playing it
   const ctx = room(), src = ctx.createMediaStreamSource(stream);
-  v.panner = new PannerNode(ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1.2, rolloffFactor: 1.3, maxDistance: 60, coneInnerAngle: 150, coneOuterAngle: 320, coneOuterGain: .45 });
+  v.panner = new PannerNode(ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1, rolloffFactor: 1, maxDistance: 60, coneInnerAngle: 150, coneOuterAngle: 320, coneOuterGain: .45 });
   v.level = ctx.createGain(); v.level.gain.value = 0;
   v.dull = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 12000, Q: .5 }); // muffling through a pier
-  src.connect(v.dull).connect(v.panner).connect(v.level); v.level.connect(ctx.destination); v.level.connect(echo);
+  v.send = ctx.createGain(); v.send.gain.value = 0;
+  src.connect(v.dull).connect(v.panner).connect(v.level); v.level.connect(ctx.destination);
+  src.connect(v.send).connect(echo); // the echo is fed before distance: the room's reverberation is the same everywhere
   // Two meters, one per ear, so the page (and its tests) can tell where a voice is coming from.
   const split = ctx.createChannelSplitter(2); v.ears = [ctx.createAnalyser(), ctx.createAnalyser()]; v.level.connect(split); split.connect(v.ears[0], 0); split.connect(v.ears[1], 1);
   const p = voiceHall && voiceHall.people.find(q => q.id === v.id); if (p) hearFrom(v, p);
@@ -375,7 +398,7 @@ function connect(id, offering) {
   }
   return v;
 }
-function hangUp(id, tell) { const v = peers.get(id); if (!v) return; v.pc.close(); v.audio.srcObject = null; if (v.level) v.level.disconnect(); peers.delete(id); if (tell) signal(id, 'bye'); }
+function hangUp(id, tell) { const v = peers.get(id); if (!v) return; v.pc.close(); v.audio.srcObject = null; if (v.level) v.level.disconnect(); if (v.send) v.send.disconnect(); peers.delete(id); if (tell) signal(id, 'bye'); }
 function permit(v, p) {
   if (v.sender) v.sender.replaceTrack(mic && !muted && p.heardBy === 'clear' ? mic.getAudioTracks()[0] : null).catch(() => {});
   hearFrom(v, p);

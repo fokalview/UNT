@@ -12,8 +12,10 @@ namespace Clareza
     public class HallMurmur : MonoBehaviour
     {
         public float loudness = 1f;
+        AudioReverbFilter echo;
         public bool guide;                 // the guide speaks a line when the visitor comes up to the desk
-        const float Near = 3f, Level = .05f;
+        // Levels: a talker in a group is 60 dB at 1 m (0.1 RMS); the guide speaks up across the desk, 63 dB.
+        const float TalkerRms = .1f, ClipRms = .09f;
         public static bool Logging;
         public float LastLevel { get { return lastLevel; } }   // loudness this speaker sent out over the last half second
         public HallSound.Path LastPath { get { return path; } }
@@ -35,7 +37,7 @@ namespace Clareza
             var ones = AudioClip.Create("steady", 4800, 1, AudioSettings.outputSampleRate, false); var d = new float[4800]; for (int i = 0; i < d.Length; i++) d[i] = 1f; ones.SetData(d, 0);
             src.clip = ones; src.loop = true; src.spatialBlend = 0f; src.volume = 1f;
             var m = g.AddComponent<HallMurmur>(); m.random = new System.Random(seed); m.loudness = loudness; m.guide = guide;
-            var echo = g.AddComponent<AudioReverbFilter>(); echo.reverbPreset = AudioReverbPreset.Auditorium;
+            m.echo = g.AddComponent<AudioReverbFilter>(); HallSound.Configure(m.echo);
             src.Play(); return m;
         }
 
@@ -63,8 +65,9 @@ namespace Clareza
 
         void Update()
         {
-            path = HallSound.From(transform.position, Near);
-            wantL = path.left; wantR = path.right; wantCut = HallSound.Cutoff(path.open);
+            path = HallSound.From(transform.position, 1f);
+            wantL = path.left; wantR = path.right; wantCut = path.cutoff;
+            if (echo != null) HallSound.Echo(echo, path);
             if (guide && guideLines.Count > 0) Greet();
         }
 
@@ -90,12 +93,12 @@ namespace Clareza
                     for (int k = 0; k < (guide ? 1 : 2); k++)
                     {
                         if (playing[k] == null) { if (guide) continue; if (--wait[k] <= 0) { playing[k] = lines[random.Next(lines.Count)]; at[k] = 0; } continue; }
-                        v += playing[k][at[k]++] * .45f;
+                        v += playing[k][at[k]++] * (TalkerRms / ClipRms);
                         if (at[k] >= playing[k].Length) { playing[k] = null; wait[k] = (int)(rate * (.3 + random.NextDouble() * (k == 0 ? 1.4 : 4.5))); }
                     }
                 }
-                else if (!guide) v = Fallback() * 3f;
-                v *= on ? Level / .05f * loudness : 0f;
+                else if (!guide) v = Fallback() * 6f;
+                v *= on ? loudness : 0f;
                 // Muffling: two gentle low-pass stages whose brightness follows what is in the way.
                 cut += (tc - cut) * ease; float k1 = 1f - Mathf.Exp(-2f * Mathf.PI * cut / rate);
                 lp1 += (v - lp1) * k1; lp2 += (lp1 - lp2) * k1;

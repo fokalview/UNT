@@ -118,7 +118,7 @@ namespace Clareza
             HallMurmur.Logging = true;
             Look(new Vector3(-7f, EyeHeight, -2f), new Vector3(-13f, 1.6f, 2f)); yield return new WaitForSeconds(.3f); var blocked = groups[0].LastPath;
             Look(new Vector3(-7f, EyeHeight, 6f), new Vector3(-13f, 1.6f, 2f)); yield return new WaitForSeconds(.3f); var clear = groups[0].LastPath;
-            Debug.Log("HALL_WALLS behind-pier walls=" + blocked.walls + " gain=" + (blocked.left + blocked.right).ToString("0.000") + " clear walls=" + clear.walls + " gain=" + (clear.left + clear.right).ToString("0.000") + " muffled-to=" + HallSound.Cutoff(blocked.open).ToString("0") + "Hz");
+            Debug.Log("HALL_WALLS behind-pier walls=" + blocked.walls + " gain=" + (blocked.left + blocked.right).ToString("0.000") + " clear walls=" + clear.walls + " gain=" + (clear.left + clear.right).ToString("0.000") + " quieter-by=" + blocked.blockedDb.ToString("0") + "dB muffled-above=" + blocked.cutoff.ToString("0") + "Hz");
             // From the gallery above, the floor of the gallery is between the visitor and the chatter below.
             Look(new Vector3(-13f, 5f + EyeHeight, 2f), new Vector3(-13f, 1.6f, 6f)); yield return new WaitForSeconds(.3f);
             Debug.Log("HALL_WALLS gallery-above walls=" + groups[0].LastPath.walls);
@@ -128,15 +128,15 @@ namespace Clareza
             // The waterfall: loud beside the basin, softer from the middle of the hall, faint from the entrance.
             var fall = new float[3]; int fi = 0;
             foreach (var z in new[] { 11f, 0f, -14f }) { Look(new Vector3(1.5f, EyeHeight, z), new Vector3(0f, 2.6f, 14.9f)); yield return new WaitForSeconds(1.2f); fall[fi++] = waterfall.LastLevel; }
-            Debug.Log("HALL_WATERFALL beside=" + fall[0].ToString("0.0000") + " middle=" + fall[1].ToString("0.0000") + " entrance=" + fall[2].ToString("0.0000") + " (room tone 0.0289)");
+            Debug.Log("HALL_WATERFALL beside=" + fall[0].ToString("0.0000") + " middle=" + fall[1].ToString("0.0000") + " entrance=" + fall[2].ToString("0.0000") + " (room tone 0.0126)");
             // Distance check: walk well away from the nearest group (to the far right side of the entrance end).
             Look(new Vector3(12f, EyeHeight, -14f), new Vector3(12f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
             var far = new float[2]; yield return StartCoroutine(Ears(far));
             Look(new Vector3(-11f, EyeHeight, 2f), new Vector3(-11f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
             var close = new float[2]; yield return StartCoroutine(Ears(close));
-            Debug.Log("HALL_SOUND_DISTANCE beside-a-group=" + Mathf.Max(close[0], close[1]).ToString("0.0000") + " across-the-hall=" + Mathf.Max(far[0], far[1]).ToString("0.0000") + " (room tone alone 0.0289)");
+            Debug.Log("HALL_SOUND_DISTANCE beside-a-group=" + Mathf.Max(close[0], close[1]).ToString("0.0000") + " across-the-hall=" + Mathf.Max(far[0], far[1]).ToString("0.0000") + " (room tone alone 0.0126)");
             Debug.Log("HALL_SOUND_DIRECTION facing-desk left=" + facingL.ToString("0.0000") + " right=" + facingR.ToString("0.0000") + " turned-round left=" + ears[0].ToString("0.0000") + " right=" + ears[1].ToString("0.0000"));
-            Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (white noise alone at 5% is rms 0.0289)");
+            Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (room tone alone is rms 0.0126)");
             Debug.Log("HALL_PICTURES_SAVED");
             Application.Quit();
         }

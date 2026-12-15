@@ -8,8 +8,10 @@ namespace Clareza
     [RequireComponent(typeof(AudioSource))]
     public class HallWaterfall : MonoBehaviour
     {
-        const float Near = 5f;       // the falling sheet is wide: within 5 m it is at full loudness
-        const float Level = .07f;    // loudness at full (RMS), above the 5% room tone
+        // A gentle water wall: 56 dB at 1 m. Louder and its echo would fill the hall above the room tone and drown
+        // conversation (Docs/SOUND-DESIGN.md). The 9 m wide sheet acts as a line source out to 9/pi = 2.9 m.
+                const float LineTo = 2.9f;
+        AudioReverbFilter echo;
         volatile float wantL, wantR, wantCut = 9000f;
         float gainL, gainR, cut = 9000f, rush1, rush2, sprayLow, swell = 1f, swellTarget = 1f, mute1, mute2;
         float rate = 48000f; int swellHold; System.Random random = new System.Random(31);
@@ -23,7 +25,7 @@ namespace Clareza
             var ones = AudioClip.Create("steady", 4800, 1, AudioSettings.outputSampleRate, false); var d = new float[4800]; for (int i = 0; i < d.Length; i++) d[i] = 1f; ones.SetData(d, 0);
             src.clip = ones; src.loop = true; src.spatialBlend = 0f; src.volume = 1f;
             var w = g.AddComponent<HallWaterfall>();
-            var echo = g.AddComponent<AudioReverbFilter>(); echo.reverbPreset = AudioReverbPreset.Auditorium; echo.dryLevel = 0f; echo.room = -1400f; // a little of the hall, not a cave
+            w.echo = g.AddComponent<AudioReverbFilter>(); HallSound.Configure(w.echo);
             src.Play(); return w;
         }
 
@@ -31,8 +33,9 @@ namespace Clareza
 
         void Update()
         {
-            var p = HallSound.From(transform.position, Near);
-            wantL = p.left; wantR = p.right; wantCut = HallSound.Cutoff(p.open);
+            var p = HallSound.From(transform.position, 1f, LineTo);
+            wantL = p.left; wantR = p.right; wantCut = p.cutoff;
+            if (echo != null) HallSound.Echo(echo, p);
         }
 
         float Noise() { return (float)(random.NextDouble() * 2.0 - 1.0); }
@@ -54,7 +57,7 @@ namespace Clareza
                 // Now and then a drop lands in the basin: a short falling tone that dies away.
                 if (splash < .002f && random.NextDouble() < 18.0 / rate) { splash = .25f + (float)random.NextDouble() * .35f; splashFreq = 500f + (float)random.NextDouble() * 900f; }
                 float drop = 0f; if (splash > .002f) { splashPhase += 2f * Mathf.PI * splashFreq / rate; splashFreq *= 1.00004f; drop = Mathf.Sin(splashPhase) * splash; splash *= .9993f; }
-                float v = (rush2 * 2.6f + spray * .32f + drop * .12f) * swell * (Level / .35f) * (on ? 1f : 0f); // the mix measures about 0.35 before this
+                float v = (rush2 * 2.6f + spray * .32f + drop * .12f) * swell * (.063f / .35f) * (on ? 1f : 0f); // the mix measures about 0.35 before this: 56 dB at 1 m
                 // Placed in the room: muffled by what is in the way, then left and right.
                 cut += (tc - cut) * ease; float k = 1f - Mathf.Exp(-2f * Mathf.PI * cut / rate);
                 mute1 += (v - mute1) * k; mute2 += (mute1 - mute2) * k;
