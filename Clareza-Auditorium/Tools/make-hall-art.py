@@ -7,6 +7,20 @@ site, out = sys.argv[1], sys.argv[2]
 EMERALD, BRASS, CREAM, INK = (24, 64, 50), (201, 162, 90), (238, 229, 210), (18, 22, 20)
 random.seed(7)
 
+def lift(im, floor=78):
+    """A piece hung where light is low must still read: raise the mid-tones of a very dark one (gamma, not a flat
+    brighten, so its blacks stay black) until its average brightness reaches `floor`."""
+    from PIL import ImageStat
+    m = ImageStat.Stat(im.convert('L')).mean[0]
+    if m >= floor: return im
+    g = 1.0
+    for _ in range(30):
+        g *= 0.9
+        lut = [round(255 * (v / 255) ** g) for v in range(256)]
+        t = im.point(lut * len(im.getbands()))
+        if ImageStat.Stat(t.convert('L')).mean[0] >= floor: return t
+    return t
+
 def load(rel, aspect, long=1400, focus=(.5, .5)):
     im = Image.open(os.path.join(site, rel)).convert('RGB')
     w, h = im.size; im = im.crop((0, 0, int(w * .9), int(h * .88)))   # the signature sits bottom right
@@ -124,6 +138,7 @@ works = [  # id, title, source, style, aspect, focus
 made = []
 for wid, title, src, style, aspect, focus in works:
     im = style(load(src, aspect, focus=focus)); im = im.convert('RGB')
+    im = lift(im)
     im.save(os.path.join(out, wid + '.jpg'), quality=86); made.append({"id": wid, "title": title, "source": src})
 json.dump(made, open(os.path.join(out, 'works.json'), 'w'), indent=1)
 print("MADE", len(made))
