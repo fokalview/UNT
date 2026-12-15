@@ -90,7 +90,7 @@ namespace Clareza
                 new[] { new Vector3(13f, 6.7f, -13f), new Vector3(-3f, 2.5f, 6f) },
                 new[] { new Vector3(0f, 1.7f, -3f), new Vector3(0f, 3.4f, -16f) },
                 new[] { new Vector3(-2.5f, 1.7f, -13f), new Vector3(-9.5f, 3.2f, -6.5f) },
-                new[] { new Vector3(-6f, 1.7f, 9f), new Vector3(-12f, 3.1f, 16f) } };
+                new[] { new Vector3(-8f, 1.7f, 9f), new Vector3(-13.4f, 3.1f, 16f) } };
             string[] names = { "hall-wide", "hall-desk", "hall-balcony", "hall-art-entrance", "hall-art-banners", "hall-art-fountain" };
             third = false;
             for (int i = 0; i < views.Length; i++)

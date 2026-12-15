@@ -456,6 +456,10 @@ namespace Clareza
             {
                 var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(dir + id + ".jpg"); if (tex == null) { Debug.LogWarning("HALL_ART missing " + id); return; }
                 var face = Lit.New(Color.white, .06f); face.SetColor("_BaseColor", Color.white); face.SetTexture("_BaseMap", tex);
+                // Prints in the shade under the galleries would read almost black, so each gets a little of its own light,
+                // as if picked out by a gallery spotlight. Banners hang furthest from the lamps and get more.
+                float lift = banner ? .45f : .22f; face.EnableKeyword("_EMISSION"); face.SetTexture("_EmissionMap", tex);
+                face.SetColor("_EmissionColor", new Color(lift, lift, lift)); face.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
                 AssetDatabase.DeleteAsset(Dir + "/Art_" + id + ".mat"); AssetDatabase.CreateAsset(face, Dir + "/Art_" + id + ".mat");
                 var turn = Quaternion.LookRotation(facing, Vector3.up);
                 // The panel's depth (100 mm) with a dark fabric edge, then the printed face just in front of it.
@@ -466,7 +470,8 @@ namespace Clareza
                 if (banner) Box("Banner rod", centre + Vector3.up * (h / 2 + .03f), Across(facing, w + .2f, .05f, .05f), brass, null, false);
                 if (label && works.ContainsKey(id))
                 {
-                    var g = new GameObject("Label " + id); g.transform.SetParent(root, false); g.transform.position = centre + facing * .02f + turn * new Vector3(-(w / 2 - .02f), -h / 2 - .14f, 0); // the viewer's right is the panel's left g.transform.rotation = Quaternion.LookRotation(-facing, Vector3.up);
+                    var g = new GameObject("Label " + id); g.transform.SetParent(root, false); g.transform.position = centre + facing * .02f + turn * new Vector3(-(w / 2 - .02f), -h / 2 - .14f, 0); // the viewer's right is the panel's left
+                    g.transform.rotation = Quaternion.LookRotation(-facing, Vector3.up);
                     var t = g.AddComponent<HallText>(); t.text = works[id] + "\nafter a photograph by Mikal Brown"; t.size = .012f; t.color = new Color(.85f, .8f, .7f); t.anchor = TextAnchor.UpperRight; t.surface = lettering;
                 }
                 hung++;
@@ -474,7 +479,7 @@ namespace Clareza
             // Entrance wall, facing into the hall: four large panels at eye level and above.
             foreach (var (id, x) in new[] { ("entrance-1", -13.2f), ("entrance-2", -4.5f), ("entrance-3", 4.5f), ("entrance-4", 13.2f) }) hang(id, new Vector3(x, 3.3f, -15.98f), Vector3.forward, 3.2f, 2.2f, false, true);
             // Either side of the fountain wall.
-            hang("far-1", new Vector3(-12.0f, 3.1f, 15.98f), Vector3.back, 2.4f, 3.2f, false, true); hang("far-2", new Vector3(12.0f, 3.1f, 15.98f), Vector3.back, 2.4f, 3.2f, false, true);
+            hang("far-1", new Vector3(-13.4f, 3.1f, 15.98f), Vector3.back, 2.4f, 3.2f, false, true); hang("far-2", new Vector3(13.4f, 3.1f, 15.98f), Vector3.back, 2.4f, 3.2f, false, true);
             // By the classrooms entrance.
             hang("right-1", new Vector3(15.83f, 2.4f, -12f), Vector3.left, 2.4f, 1.6f, false, true); hang("right-2", new Vector3(15.83f, 2.4f, 12f), Vector3.left, 2.4f, 1.6f, false, true);
             // Banners hung from the gallery edges over the two lounges: both faces absorb and both show the art.
