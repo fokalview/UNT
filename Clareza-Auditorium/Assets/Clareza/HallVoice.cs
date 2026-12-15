@@ -136,7 +136,7 @@ namespace Clareza
                 if (string.IsNullOrEmpty(c.Candidate)) return;
                 Send(id, "ice", "{\"candidate\":" + HallNet.Json(c.Candidate) + ",\"sdpMid\":" + HallNet.Json(c.SdpMid) + ",\"sdpMLineIndex\":" + (c.SdpMLineIndex ?? 0) + "}");
             };
-            v.pc.OnConnectionChange = st => { v.connected = st == RTCPeerConnectionState.Connected; Debug.Log("HALL_VOICE " + id + " " + st); };
+            v.pc.OnConnectionStateChange = st => { v.connected = st == RTCPeerConnectionState.Connected; Debug.Log("HALL_VOICE " + id + " " + st); };
             v.stream = new MediaStream();
             v.pc.OnTrack = e => { if (e.Track is AudioStreamTrack a) Attach(v, a); };
             if (offering)
