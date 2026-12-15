@@ -161,6 +161,10 @@ No video is stored.
 
 A student's copy closes when its last person leaves. A teacher's own class is unchanged.
 
+### Natural voice (read aloud and narration)
+
+`Tools/tts/kokoro_server.py` turns text into speech with the free Kokoro voices (Apache 2.0). `Tools/tts/Install-Voice.ps1` installs it on a Windows computer; on a Linux server, `pip install kokoro-onnx soundfile` and the two model files from the kokoro-onnx releases on GitHub. The desktop launcher starts it by itself when it is installed. For the hosted site, run it beside this server and set `CLAREZA_TTS_URL=http://127.0.0.1:47832/v1`, `CLAREZA_TTS_KEY` (the same key for both), `CLAREZA_TTS_MODEL=kokoro` and `CLAREZA_TTS_VOICE=am_michael`. Signed-in people can then `POST /v1/speech {text}` and get a WAV back (120 a person per hour, cached), and the student page's Read aloud uses it. Without it, Read aloud uses the browser's own voice. On a two-core machine a sentence takes about four seconds to make.
+
 ### Voice
 
 Voice is placed in the room. Everyone in the hall has a position (`POST /v1/orgs/:org/hall/move`, metres on the floor, matching the Unity hall). On the open floor a voice carries 18 m; past that the server will not connect two people. The lobby page plays each voice from the speaker's position (HRTF panning, so left and right are heard through headphones), quieter with distance, softer when the speaker faces away, fading out over the last 4 m before earshot, with a light stone-hall echo. Sitting at a lounge moves you to a seat around its table. Observers hear at a steady level wherever they stand.

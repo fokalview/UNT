@@ -2,14 +2,14 @@ using UnityEngine;
 
 namespace Clareza
 {
-    // The sound of the hall: a soft bed of white noise at 10% and, under it, the murmur of people talking
+    // The sound of the hall: a soft bed of white noise at 5% and, under it, the murmur of people talking
     // somewhere else in the building, muffled so no words can be made out. Both are made as they play, so
     // there is no recording to loop or to ship. M turns the sound off and on; the choice is remembered.
     // It sits beside the listener and adds its sound to whatever else is playing.
     public class HallAmbience : MonoBehaviour
     {
         public const string Key = "Clareza.Ambience";
-        public const float NoiseLevel = 0.10f;   // the white noise track: 10% of full volume
+        public const float NoiseLevel = 0.05f;   // the white noise track: 5% of full volume (it was 10%, which was too loud)
         public const float MurmurLevel = 0.06f;  // distant voices sit below the noise
         public static float Spread = 1f;          // how much of the murmur comes from everywhere at once; 0 when the hall places it in the room
         const int Voices = 7;
@@ -59,7 +59,7 @@ namespace Clareza
                 }
                 murmurL1 += (left - murmurL1) * muffle; murmurL2 += (murmurL1 - murmurL2) * muffle;
                 murmurR1 += (right - murmurR1) * muffle; murmurR2 += (murmurR1 - murmurR2) * muffle;
-                float bed = soft * NoiseLevel * 1.53f; // the smoothing takes level off; this makes it as loud as plain white noise at 10%
+                float bed = soft * NoiseLevel * 1.53f; // the smoothing takes level off; this makes it as loud as plain white noise at the same level
                 float l = (bed + murmurL2 * MurmurLevel * 16f * Spread) * fade, r = (bed + murmurR2 * MurmurLevel * 16f * Spread) * fade;
                 if (channels == 1) data[n] += (l + r) * .5f;
                 else { data[n] += l; data[n + 1] += r; }

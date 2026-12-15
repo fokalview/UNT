@@ -771,6 +771,7 @@ function createApp(options = {}) {
   route('POST', '/v1/files/:id/lesson', c => lessonFromFile(c.user, c.p.id, c.body));
   route('POST', '/v1/orgs/:org/jobs', c => createJob(c.user, c.p.org, c.body));
   route('GET', '/v1/jobs/:id', c => getJob(c.user, c.p.id));
+  require('./speech')({ route, fail, limit, config: options.tts });
   mod = require('./moderation')({ one, all, run, tx, newId, fail, now, limit, roleIn, route, appendEvent, publish, monitorKey: options.monitorKey || process.env.CLAREZA_MONITOR_KEY || '' });
   require('./social')({ one, all, run, tx, newId, fail, now, limit, roleIn, route, joinSession, createSession, readableLesson, mod, hallCapacity: options.hallCapacity, openSeats: options.openSeats, iceServers: options.iceServers || (process.env.CLAREZA_ICE_SERVERS ? JSON.parse(process.env.CLAREZA_ICE_SERVERS) : undefined) });
 
@@ -801,7 +802,7 @@ function createApp(options = {}) {
       if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ready: true, service: 'clareza-hosted', version: 1 });
       if (req.method === 'GET' && pages[url.pathname]) {
         const page = fs.readFileSync(path.join(__dirname, 'public', pages[url.pathname]));
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:; img-src 'self' blob:", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:; img-src 'self' blob:; media-src 'self' blob:", 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
         return res.end(page);
       }
       for (const r of routes) {
@@ -814,7 +815,7 @@ function createApp(options = {}) {
         const early = r.maxBody && !r.open ? authenticate(req) : null;
         const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, r.maxBody) : {};
         const user = r.open ? null : early || authenticate(req);
-        const result = r.handler({ req, res, body, user, p: m.groups || {}, query: url.searchParams });
+        const result = await r.handler({ req, res, body, user, p: m.groups || {}, query: url.searchParams });
         if (!r.raw) send(res, 200, result);
         return;
       }

@@ -84,5 +84,5 @@ test('viewing files through the API: every kind, staff only, unreadable PDFs kep
   assert.match(done.document.sections[0].narration, /same current flows/);
   // The page that shows PDFs allows blob frames and nothing wider.
   const csp = (await fetch(s.base + '/dashboard')).headers.get('content-security-policy');
-  assert.equal(csp, "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:; img-src 'self' blob:");
+  assert.equal(csp, "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src blob:; object-src blob:; img-src 'self' blob:; media-src 'self' blob:");
 });

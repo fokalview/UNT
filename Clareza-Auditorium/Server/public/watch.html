@@ -167,7 +167,7 @@ function show(section) {
 function closeRoom() {
   navigation++;
   if (room && room.abort) room.abort.abort(); room = null;
-  speechSynthesis.cancel(); for (const url of pageCache.values()) URL.revokeObjectURL(url); pageCache.clear();
+  stopReading(); for (const url of pageCache.values()) URL.revokeObjectURL(url); pageCache.clear();
   $('question').value = ''; $('shared').checked = false; $('ask').disabled = false;
   $('log').replaceChildren(); $('room').hidden = true;
 }
@@ -256,7 +256,7 @@ function drawBoard() {
   $('boardPrev').disabled = !b || b.state !== 'ready' || b.page <= 1; $('boardNext').disabled = !b || b.state !== 'ready' || b.page >= b.pages; $('boardClear').disabled = !b;
 }
 function drawMonitor() {
-  const b = room.board, m = room.mon; speechSynthesis.cancel(); $('monSpeak').textContent = 'Read aloud';
+  const b = room.board, m = room.mon; stopReading();
   const text = m.text || !b || b.state !== 'ready';
   $('monFollow').setAttribute('aria-pressed', String(m.follow)); $('monPage').setAttribute('aria-pressed', String(!text)); $('monText').setAttribute('aria-pressed', String(!!text));
   $('monContrast').setAttribute('aria-pressed', String(m.contrast)); $('monScreen').classList.toggle('contrast', m.contrast);
@@ -394,10 +394,22 @@ $('monText').onclick = () => { room.mon.text = true; drawMonitor(); };
 $('monSmaller').onclick = () => { if (room.mon.text || room.board.state !== 'ready') room.mon.size = Math.max(14, room.mon.size - 4); else room.mon.zoom = Math.max(50, room.mon.zoom - 25); drawMonitor(); };
 $('monBigger').onclick = () => { if (room.mon.text || room.board.state !== 'ready') room.mon.size = Math.min(96, room.mon.size + 4); else room.mon.zoom = Math.min(400, room.mon.zoom + 25); drawMonitor(); };
 $('monContrast').onclick = () => { room.mon.contrast = !room.mon.contrast; if (room.mon.contrast) room.mon.text = true; drawMonitor(); };
+// Read aloud uses the site's natural voice when the server has one, and the browser's own voice otherwise.
+let reading = null, siteVoice = null;
+function stopReading() { speechSynthesis.cancel(); if (reading) { reading.pause(); URL.revokeObjectURL(reading.src); reading = null; } $('monSpeak').textContent = 'Read aloud'; }
 $('monSpeak').onclick = guard(async () => {
-  if (speechSynthesis.speaking) { speechSynthesis.cancel(); $('monSpeak').textContent = 'Read aloud'; return; }
+  if (speechSynthesis.speaking || reading) { stopReading(); return; }
   const words = await pageWords(room.board, room.mon.page);
   if (!words) throw new Error('There are no words to read on this page.');
+  if (siteVoice === null) siteVoice = (await api('GET', '/v1/speech').catch(() => ({ available: false }))).available;
+  if (siteVoice) {
+    $('monSpeak').textContent = 'Preparing the voice…';
+    const res = await fetch('/v1/speech', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text: words.slice(0, 5000) }) });
+    if (res.ok) {
+      reading = new Audio(URL.createObjectURL(await res.blob())); reading.onended = stopReading;
+      await reading.play(); $('monSpeak').textContent = 'Stop reading'; return;
+    }
+  }
   const u = new SpeechSynthesisUtterance(words); u.onend = u.onerror = () => { $('monSpeak').textContent = 'Read aloud'; };
   speechSynthesis.speak(u); $('monSpeak').textContent = 'Stop reading';
 });

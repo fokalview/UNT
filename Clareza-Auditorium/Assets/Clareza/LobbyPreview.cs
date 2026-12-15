@@ -16,7 +16,7 @@ namespace Clareza
         static void OpenHall() { if ((Shot || Array.IndexOf(Environment.GetCommandLineArgs(), "--hall") >= 0) && SceneManager.GetActiveScene().name != "Lobby") SceneManager.LoadScene("Lobby"); }
 
         public GameObject body;              // the visitor's own avatar, shown in third person
-        HallMurmur[] groups; HallMurmur guideVoice;
+        HallMurmur[] groups; HallMurmur guideVoice; HallWaterfall waterfall;
         public const string ViewKey = "Clareza.View";
         Camera eye; float yaw, pitch; Vector3 feet; bool third; Renderer[] bodyParts = new Renderer[0];
         const float EyeHeight = 1.62f, Behind = 3.0f, Above = 0.55f;
@@ -30,6 +30,7 @@ namespace Clareza
             HallAmbience.Spread = 0f;
             groups = new[] { HallMurmur.At(new Vector3(-13f, 1.6f, 2f), 11, 1f), HallMurmur.At(new Vector3(13f, 1.6f, -4f), 23, 1f), HallMurmur.At(new Vector3(4f, 1.6f, 9f), 37, .8f) };
             guideVoice = HallMurmur.At(new Vector3(-.6f, 1.55f, 5.7f), 5, 1.6f, true); // the guide behind the desk
+            waterfall = HallWaterfall.At(new Vector3(0f, 2.6f, 14.9f)); // the sheet of water on the fountain wall, above its basin
             eye.nearClipPlane = 0.08f; eye.farClipPlane = 200; eye.fieldOfView = 62;
             VisualQuality.Target = eye; VisualQuality.Clean = true;
             if (body != null) bodyParts = body.GetComponentsInChildren<Renderer>();
@@ -124,14 +125,18 @@ namespace Clareza
             // The guide greets a visitor who walks up to the desk.
             Look(new Vector3(-.5f, EyeHeight, 2.5f), new Vector3(-.6f, 1.55f, 5.7f)); yield return new WaitForSeconds(2.5f);
             Debug.Log("HALL_GUIDE level=" + guideVoice.LastLevel.ToString("0.0000"));
+            // The waterfall: loud beside the basin, softer from the middle of the hall, faint from the entrance.
+            var fall = new float[3]; int fi = 0;
+            foreach (var z in new[] { 11f, 0f, -14f }) { Look(new Vector3(1.5f, EyeHeight, z), new Vector3(0f, 2.6f, 14.9f)); yield return new WaitForSeconds(1.2f); fall[fi++] = waterfall.LastLevel; }
+            Debug.Log("HALL_WATERFALL beside=" + fall[0].ToString("0.0000") + " middle=" + fall[1].ToString("0.0000") + " entrance=" + fall[2].ToString("0.0000") + " (room tone 0.0289)");
             // Distance check: walk well away from the nearest group (to the far right side of the entrance end).
             Look(new Vector3(12f, EyeHeight, -14f), new Vector3(12f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
             var far = new float[2]; yield return StartCoroutine(Ears(far));
             Look(new Vector3(-11f, EyeHeight, 2f), new Vector3(-11f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
             var close = new float[2]; yield return StartCoroutine(Ears(close));
-            Debug.Log("HALL_SOUND_DISTANCE beside-a-group=" + Mathf.Max(close[0], close[1]).ToString("0.0000") + " across-the-hall=" + Mathf.Max(far[0], far[1]).ToString("0.0000") + " (room tone alone 0.0577)");
+            Debug.Log("HALL_SOUND_DISTANCE beside-a-group=" + Mathf.Max(close[0], close[1]).ToString("0.0000") + " across-the-hall=" + Mathf.Max(far[0], far[1]).ToString("0.0000") + " (room tone alone 0.0289)");
             Debug.Log("HALL_SOUND_DIRECTION facing-desk left=" + facingL.ToString("0.0000") + " right=" + facingR.ToString("0.0000") + " turned-round left=" + ears[0].ToString("0.0000") + " right=" + ears[1].ToString("0.0000"));
-            Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (white noise alone at 10% is rms 0.0577)");
+            Debug.Log("HALL_SOUND rms=" + System.Math.Sqrt(sum / count).ToString("0.0000") + " peak=" + peak.ToString("0.000") + " rate=" + AudioSettings.outputSampleRate + " (white noise alone at 5% is rms 0.0289)");
             Debug.Log("HALL_PICTURES_SAVED");
             Application.Quit();
         }
