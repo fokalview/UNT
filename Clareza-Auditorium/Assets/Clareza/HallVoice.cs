@@ -189,7 +189,7 @@ namespace Clareza
             if (!peers.TryGetValue(id, out var v)) return;
             peers.Remove(id);
             if (v.output != null) Destroy(v.output);
-            v.pc.Close(); v.pc.Dispose();
+            try { v.pc.Close(); v.pc.Dispose(); } catch (ObjectDisposedException) { } // already gone when the program closes
             if (tell && net != null && net.Online) Send(id, "bye", null);
         }
         public bool Connected(string id) { return peers.TryGetValue(id, out var v) && v.connected; }

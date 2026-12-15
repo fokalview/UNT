@@ -137,11 +137,12 @@ namespace Clareza
             foreach (var g in scripted) if (g != null) g.SetActive(true);
             HallSound.Meeting = -1; visitor.ShowRings(new bool[Lounge.Length], -1); visitor.SetSeated(false);
         }
+        bool quitting; void OnApplicationQuit() { quitting = true; } // the program is closing: the server lets the place lapse
         void OnDestroy()
         {
             if (Current == this) Current = null;
             // Leaving the scene (to the classes) leaves the hall on the server too; the sign-in is kept.
-            if (entered && Token != null) { var r = UnityWebRequest.PostWwwForm(Server.TrimEnd('/') + H + "/leave", ""); r.SetRequestHeader("Authorization", "Bearer " + Token); r.SendWebRequest(); }
+            if (entered && Token != null && !quitting) { var r = UnityWebRequest.PostWwwForm(Server.TrimEnd('/') + H + "/leave", ""); r.SetRequestHeader("Authorization", "Bearer " + Token); r.SendWebRequest(); }
             if (voice != null) voice.Stop();
         }
 
