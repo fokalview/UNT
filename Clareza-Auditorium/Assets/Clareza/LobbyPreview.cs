@@ -10,11 +10,12 @@ namespace Clareza
     // Started with --lobby-shot, the app opens the hall, saves three pictures of it and closes.
     public class LobbyPreview : MonoBehaviour
     {
-        static bool Shot { get { return Array.IndexOf(Environment.GetCommandLineArgs(), "--lobby-shot") >= 0; } }
+        public static bool Shot { get { return Array.IndexOf(Environment.GetCommandLineArgs(), "--lobby-shot") >= 0; } }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void OpenHall() { if ((Shot || Array.IndexOf(Environment.GetCommandLineArgs(), "--hall") >= 0) && SceneManager.GetActiveScene().name != "Lobby") SceneManager.LoadScene("Lobby"); }
 
+        public static string FromApp = "";    // the class app's account name, offered as the online username
         public GameObject body;              // the visitor's own avatar, shown in third person
         HallMurmur[] groups; HallMurmur guideVoice; HallWaterfall waterfall;
         public const string ViewKey = "Clareza.View";
@@ -37,7 +38,28 @@ namespace Clareza
             third = PlayerPrefs.GetInt(ViewKey, 0) == 1;
             feet = new Vector3(-4f, 0, -14f); Face(new Vector3(1f, 4.5f, 8f)); Place();
             for (int i = 0; i < rings.Length; i++) { var g = GameObject.Find("Private circle " + HallSound.LoungeNames[i]); if (g != null) rings[i] = g.GetComponent<Renderer>(); }
+            net = HallNet.Attach(this);
             if (Shot) StartCoroutine(Pictures());
+        }
+        HallNet net;
+
+        // What the online hall needs from the visitor.
+        public Vector3 Feet { get { return feet; } }
+        public float Yaw { get { return yaw; } }
+        public bool Seated { get; private set; }
+        float Eyes { get { return Seated ? 1.18f : EyeHeight; } }
+        public void PlaceAt(Vector3 at, float facing) { feet = new Vector3(at.x, 0, at.z); yaw = facing; pitch = Seated ? 8f : 0f; Place(); }
+        public void SetThird(bool on) { third = on; Place(); }
+        public void SetSeated(bool on) { Seated = on; Pose(on ? "sit" : "idle"); Place(); }
+        void Pose(string clip) { var a = body != null ? body.GetComponentInChildren<Animation>() : null; if (a != null && a.GetClip(clip) != null && !a.IsPlaying(clip)) a.CrossFade(clip, .25f); }
+        // Online, the server says which lounges have a private meeting: their rings glow gold (the visitor's own brighter).
+        public void ShowRings(bool[] meetings, int mine)
+        {
+            for (int i = 0; i < rings.Length && i < meetings.Length; i++)
+            {
+                if (rings[i] == null) continue; var m = rings[i].material;
+                var c = meetings[i] ? new Color(1f, .78f, .38f) : Color.white; m.SetColor("_BaseColor", c); m.SetColor("_EmissionColor", c * (i == mine ? 2.6f : meetings[i] ? 1.8f : 1.2f));
+            }
         }
 
         // A private meeting at the lounge the visitor stands in: P starts and ends it, walking out past the line ends it.
@@ -56,7 +78,7 @@ namespace Clareza
         void EndMeetingIfOutside() { if (HallSound.Meeting >= 0 && HallSound.LoungeAt(feet + Vector3.up * EyeHeight) != HallSound.Meeting) SetMeeting(-1); }
         void OnGUI()
         {
-            if (Shot) return; int here = HallSound.LoungeAt(feet + Vector3.up * EyeHeight); if (here < 0) return;
+            if (Shot || (net != null && net.Online)) return; int here = HallSound.LoungeAt(feet + Vector3.up * EyeHeight); if (here < 0) return;
             string say = HallSound.Meeting == here ? "Private meeting: only the people inside this line hear you, and you hear no one else.  P to end it." : "A quiet lounge.  P starts a private meeting here.";
             var style = new GUIStyle(GUI.skin.box) { fontSize = 16, wordWrap = true, padding = new RectOffset(14, 14, 10, 10) };
             GUI.Box(new Rect(Screen.width / 2 - 330, Screen.height - 74, 660, 52), say, style);
@@ -74,7 +96,7 @@ namespace Clareza
         // and above the body, and the body turns with the visitor.
         void Place()
         {
-            var look = Quaternion.Euler(pitch, yaw, 0); var head = feet + Vector3.up * EyeHeight;
+            var look = Quaternion.Euler(pitch, yaw, 0); var head = feet + Vector3.up * Eyes;
             if (body != null) { body.transform.position = feet; body.transform.rotation = Quaternion.Euler(0, yaw, 0); }
             foreach (var r in bodyParts) if (r != null) r.enabled = third;
             if (!third) { eye.transform.SetPositionAndRotation(head, look); return; }
@@ -85,15 +107,22 @@ namespace Clareza
         void Update()
         {
             if (Shot) return;
+            if (HallNet.Typing) return;                                    // the people panel is open: keys type there
+            if (Input.GetKeyDown(KeyCode.C)) { if (net != null) net.BackToClasses(); else SceneManager.LoadScene("Auditorium"); return; }
             if (Input.GetKeyDown(KeyCode.V)) { third = !third; PlayerPrefs.SetInt(ViewKey, third ? 1 : 0); PlayerPrefs.Save(); Debug.Log("HALL_VIEW " + (third ? "third" : "first")); }
             if (Input.GetMouseButton(1)) { yaw += Input.GetAxis("Mouse X") * 2; pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 2, -60, 70); }
             var move = Quaternion.Euler(0, yaw, 0) * new Vector3(Input.GetAxis("Horizontal"), 0, Input.GetAxis("Vertical"));
-            var p = feet + move * Time.deltaTime * (Input.GetKey(KeyCode.LeftShift) ? 6f : 2.5f);
+            if (Seated && move.sqrMagnitude > .01f) { if (net != null && net.Online) StartCoroutine(net.StandUp()); else SetSeated(false); } // walking stands you up
+            if (!Seated) Pose(move.sqrMagnitude > .01f ? "walk" : "idle");
+            var p = Seated ? feet : feet + move * Time.deltaTime * (Input.GetKey(KeyCode.LeftShift) ? 6f : 2.5f);
             p.x = Mathf.Clamp(p.x, -9f, 9f); p.z = Mathf.Clamp(p.z, -15f, 12f); feet = new Vector3(p.x, feet.y, p.z);
             Place();
             int lounge = HallSound.LoungeAt(feet + Vector3.up * EyeHeight);
-            if (Input.GetKeyDown(KeyCode.P) && lounge >= 0) SetMeeting(HallSound.Meeting == lounge ? -1 : lounge);
-            EndMeetingIfOutside();
+            if (net == null || !net.Online)                                 // offline, P is a local private meeting; online, the server's
+            {
+                if (Input.GetKeyDown(KeyCode.P) && lounge >= 0) SetMeeting(HallSound.Meeting == lounge ? -1 : lounge);
+                EndMeetingIfOutside();
+            }
             if (Input.GetKeyDown(KeyCode.Escape)) Application.Quit();
         }
 

@@ -15,8 +15,11 @@
 //   but neither moves that person: the only way to be with them is to join their class, under the class's own rules.
 // Seating groups in the hall: seats, and where the table stands (metres, matching the Unity hall). The white line
 // around each one has a radius of 3.1 m; walking out past it stands you up.
-const CIRCLES = { 'lounge-left': { seats: 4, x: -6.2, z: -7.5 }, 'lounge-right': { seats: 4, x: 6.2, z: -7.5 } };
-const RING = 3.1, SEAT_RADIUS = 1.5;
+// Each seat is where the furniture is in the Unity hall: two places on the sofa on the far side of the table and an
+// armchair either side of it, all facing the table.
+const seatsAt = side => [[side * 1.75, -.45], [side * 1.75, .45], [-side * .5, -1.55], [-side * .5, 1.55]];
+const CIRCLES = { 'lounge-left': { seats: 4, x: -6.2, z: -7.5, at: seatsAt(-1) }, 'lounge-right': { seats: 4, x: 6.2, z: -7.5, at: seatsAt(1) } };
+const RING = 3.1;
 // Voices carry this far across the open floor. Clients fade a voice out over the last few metres, as it would in a large room.
 const EARSHOT = 18;
 // Where people can stand: the floor of the hall between its outer walls, short of the fountain basin at the far end.
@@ -271,10 +274,10 @@ module.exports = function social({ one, all, run, tx, newId, fail, now, limit, r
       if (seated.some(p => blocked(user.id, p.user_id))) fail(409, 'Those seats are taken.');
       if (seated.length >= CIRCLES[circle].seats) fail(409, 'Those seats are taken.');
       if (circle !== me.circle && meetingOf({ org_id: orgId, instance: me.instance, circle })) fail(409, 'A private meeting is going on there.');
-      // Sitting down takes you to a free seat around the table, facing it.
-      const c = CIRCLES[circle], seatOf = p => ((Math.round(Math.atan2(p.z - c.z, p.x - c.x) * 2 / Math.PI) % 4) + 4) % 4;
-      const taken = new Set(seated.map(seatOf)); let k = 0; while (taken.has(k) && k < 3) k++;
-      const a = k * Math.PI / 2, x = c.x + Math.cos(a) * SEAT_RADIUS, z = c.z + Math.sin(a) * SEAT_RADIUS;
+      // Sitting down takes you to a free seat at the table (the nearest one to where you stand), facing it.
+      const c = CIRCLES[circle], seat = ([dx, dz]) => ({ x: c.x + dx, z: c.z + dz });
+      const free = c.at.map(seat).filter(s => !seated.some(p => Math.hypot(p.x - s.x, p.z - s.z) < .3));
+      const { x, z } = free.sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0];
       run('UPDATE hall_presence SET x = ?, z = ?, yaw = ? WHERE user_id = ?', round(x), round(z), round(((Math.atan2(c.x - x, c.z - z) * 180 / Math.PI) + 360) % 360), user.id);
     }
     run('UPDATE hall_presence SET circle = ?, seen_at = ? WHERE user_id = ?', circle, now(), user.id);

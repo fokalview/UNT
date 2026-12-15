@@ -43,6 +43,7 @@ namespace Clareza {
   float progressSavedAt;
   string requestedLanguage="English";int requestedLevel,requestedMinutes=15;
   Account account;
+  static Account remembered; // kept while the program runs, so coming back from the hall lands on Home, still signed in
   CatalogItem[] sharedCatalog=new CatalogItem[0];
   string loginName="",loginPassword="",newName="",newPassword="";
   int newRole=2;
@@ -72,6 +73,7 @@ namespace Clareza {
    readAloud=gameObject.AddComponent<PersonalReadAloud>();readAloud.Passage=()=>lesson==null?"":Current.narration;readAloud.Notes=()=>notes;readAloud.Answer=()=>answer;
    if(Array.IndexOf(Environment.GetCommandLineArgs(),"--study-lab-test")>=0){SceneManager.LoadScene("Classroom");return;}
    Application.runInBackground=true;
+   if(remembered!=null){account=remembered;screen="lobby";lobbyPage="home";}
    Directory.CreateDirectory(Folder);RefreshCatalog();
    eye=new GameObject("Clareza Learner").AddComponent<Camera>();eye.tag="MainCamera";VisualQuality.Target=eye;eye.nearClipPlane=.08f;eye.farClipPlane=150;
    eye.gameObject.AddComponent<AudioListener>();eye.fieldOfView=65;
@@ -260,10 +262,12 @@ namespace Clareza {
    loginName=GUILayout.TextField(loginName,input,GUILayout.Height(42));GUILayout.Label("Username",muted);
    loginPassword=GUILayout.PasswordField(loginPassword,'*',128,input,GUILayout.Height(42));GUILayout.Label("Password",muted);
    GUI.enabled=!busy;
-   if(Btn("Sign in"))StartCoroutine(Post("/auth/login",JsonUtility.ToJson(new Credentials{username=loginName,password=loginPassword}),r=>{readAloud.ResetPrivate();account=JsonUtility.FromJson<Account>(r);loginPassword="";screen="lobby";lobbyPage="home";studyMode=false;readOnlyLesson=false;RefreshCatalog();status="Welcome, "+account.username;}));
+   if(Btn("Sign in"))StartCoroutine(Post("/auth/login",JsonUtility.ToJson(new Credentials{username=loginName,password=loginPassword}),r=>{readAloud.ResetPrivate();account=remembered=JsonUtility.FromJson<Account>(r);loginPassword="";screen="lobby";lobbyPage="home";studyMode=false;readOnlyLesson=false;RefreshCatalog();status="Welcome, "+account.username;}));
    GUI.enabled=true;GUILayout.Label("First setup: the computer owner runs Create-Account.cmd to create an administrator. Administrators can then create teacher and student accounts here.",muted);
    GUILayout.Label(status,text);GUILayout.EndArea();
   }
+  // The hall: the marble lobby where people meet, talk and find their classes. Its own sign-in is the online account.
+  void EnterHall(){SaveProgress();if(lesson!=null)SaveNotes();speechVersion++;if(speech!=null)speech.Stop();playing=false;LobbyPreview.FromApp=account!=null?account.username:"";SceneManager.LoadScene("Lobby");}
   void NavigateLobby(string page){lobbyPage=page;scroll=Vector2.zero;status="";}
   void LobbyNavigation(float w,float h){
    GUI.DrawTexture(new Rect(20,104,248,h-178),panel);GUILayout.BeginArea(new Rect(38,126,212,h-222));
@@ -274,6 +278,7 @@ namespace Clareza {
    GUILayout.Space(16);
    if(Btn("Create an AI class")){studyMode=true;NavigateLobby("create");}
    if(CanTeach&&Btn("Teacher studio")){studyMode=false;NavigateLobby("create");}
+   if(Btn("The hall"))EnterHall();
    if(Btn("Study tools"))NavigateLobby("tools");
    GUILayout.FlexibleSpace();
    GUILayout.Label(account==null?"Desktop preview":account.username, text);GUILayout.Label(account==null?"Local learning space":account.role.ToUpperInvariant(),muted);
@@ -291,7 +296,7 @@ namespace Clareza {
    float gap=18,cardWidth=(width-gap)/2;
    GUI.DrawTexture(new Rect(x,362,cardWidth,205),panel);GUILayout.BeginArea(new Rect(x+24,382,cardWidth-48,166));GUILayout.Label("Learn with a teacher",heading);GUILayout.Label("Browse published lessons in your auditorium.",text);GUILayout.FlexibleSpace();if(Btn("Explore classes →")){libraryTab=0;NavigateLobby("catalog");}GUILayout.EndArea();
    GUI.DrawTexture(new Rect(x+cardWidth+gap,362,cardWidth,205),panel);GUILayout.BeginArea(new Rect(x+cardWidth+gap+24,382,cardWidth-48,166));GUILayout.Label("Create your own class",heading);GUILayout.Label("Choose a topic and build a private AI study lesson.",text);GUILayout.FlexibleSpace();if(Btn("Start a private class →")){studyMode=true;NavigateLobby("create");}GUILayout.EndArea();
-   GUI.DrawTexture(new Rect(x,587,width,h-665),panel);GUILayout.BeginArea(new Rect(x+24,604,width-48,h-707));GUILayout.Label("Your study essentials",heading);GUILayout.Space(8);GUILayout.BeginHorizontal();if(Btn("My library")){libraryTab=1;NavigateLobby("catalog");}if(Btn("Read aloud"))OpenReadAloud();if(Btn("Circuit lab"))SceneManager.LoadScene("Classroom");GUILayout.EndHorizontal();GUILayout.Space(8);GUILayout.Label("Your notes, lessons and progress stay on this computer.",muted);GUILayout.EndArea();
+   GUI.DrawTexture(new Rect(x,587,width,h-665),panel);GUILayout.BeginArea(new Rect(x+24,604,width-48,h-707));GUILayout.Label("Your study essentials",heading);GUILayout.Space(8);GUILayout.BeginHorizontal();if(Btn("My library")){libraryTab=1;NavigateLobby("catalog");}if(Btn("Read aloud"))OpenReadAloud();if(Btn("Circuit lab"))SceneManager.LoadScene("Classroom");if(Btn("Enter the hall →"))EnterHall();GUILayout.EndHorizontal();GUILayout.Space(8);GUILayout.Label("Your notes, lessons and progress stay on this computer.",muted);GUILayout.EndArea();
    GUI.enabled=true;
   }
   void Lobby(){
@@ -338,7 +343,7 @@ namespace Clareza {
     newRole=GUILayout.Toolbar(newRole,new[]{"Admin","Teacher","Student"},button);
     if(Btn("Create account"))StartCoroutine(Post("/accounts/create",JsonUtility.ToJson(new Credentials{username=newName,password=newPassword,role=new[]{"admin","teacher","student"}[newRole]}),r=>{newPassword="";status="Account created.";}));
    }
-    if(account!=null&&Btn("Sign out")){readAloud.ResetPrivate();SaveProgress();StartCoroutine(Post("/auth/logout","{}",r=>{account=null;sharedCatalog=new CatalogItem[0];lesson=null;draft=notes=answer=question="";loginPassword="";studyMode=false;readOnlyLesson=false;lobbyPage="home";status="Signed out.";}));}
+    if(account!=null&&Btn("Sign out")){readAloud.ResetPrivate();SaveProgress();StartCoroutine(Post("/auth/logout","{}",r=>{account=remembered=null;sharedCatalog=new CatalogItem[0];lesson=null;draft=notes=answer=question="";loginPassword="";studyMode=false;readOnlyLesson=false;lobbyPage="home";status="Signed out.";}));}
    }
   }
   void PreviewUI(){GUILayout.Label("Review your lesson",heading);GUILayout.Label(lesson.mode,muted);GUILayout.Label("Draft — not approved. "+lesson.sourceOrigin,muted);lesson.title=GUILayout.TextField(lesson.title,input,GUILayout.Height(40));

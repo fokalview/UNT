@@ -236,7 +236,12 @@ test('positions: people walk the hall, voices stop carrying past earshot, and wa
   const seats = [];
   for (const p of [ana, ben, cal, eli]) { await s.api.post(H + '/sit', { circle: 'lounge-left' }, p.token); seats.push(JSON.stringify((await view(p)).me)); }
   assert.equal(new Set(seats).size, 4);
-  for (const seat of seats.map(JSON.parse)) assert.ok(Math.abs(Math.hypot(seat.x + 6.2, seat.z + 7.5) - 1.5) < .01);
+  // The seats are the furniture in the Unity hall: the sofa's two places and the two armchairs, each facing the table.
+  const furniture = [[-7.95, -7.95], [-7.95, -7.05], [-5.7, -9.05], [-5.7, -5.95]];
+  for (const seat of seats.map(JSON.parse)) {
+    assert.ok(furniture.some(([x, z]) => Math.abs(seat.x - x) < .01 && Math.abs(seat.z - z) < .01), 'a seat at the furniture: ' + JSON.stringify(seat));
+    const facing = Math.atan2(-6.2 - seat.x, -7.5 - seat.z) * 180 / Math.PI; assert.ok(Math.abs(((seat.yaw - facing) % 360 + 540) % 360 - 180) < 1, 'facing the table');
+  }
   // Ben is seated across the hall from where he stood, so he and Ana now hear each other.
   assert.equal((await view(ana)).people.find(p => p.id === ben.id).hear, 'clear');
   // In a private meeting, walking a step stays seated; walking out past the white line stands you up and out of it.

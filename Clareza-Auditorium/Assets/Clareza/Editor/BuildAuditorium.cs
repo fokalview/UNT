@@ -44,6 +44,9 @@ namespace Clareza {
    PlayerSettings.companyName="U-Now Technology";PlayerSettings.productName="Clareza Auditorium Pilot";
    PlayerSettings.defaultScreenWidth=1440;PlayerSettings.defaultScreenHeight=900;PlayerSettings.fullScreenMode=FullScreenMode.Windowed;PlayerSettings.resizableWindow=true;PlayerSettings.runInBackground=true;
    PlayerSettings.SetApiCompatibilityLevel(BuildTargetGroup.Standalone,ApiCompatibilityLevel.NET_Standard_2_0);
+   // The hall talks to a Clareza server: on this computer or a school network it is plain http, so allow it. A server on the
+   // internet should sit behind https anyway.
+   PlayerSettings.insecureHttpOption=InsecureHttpOption.AlwaysAllowed;
    Directory.CreateDirectory("Build/Windows");
    Validate();
    var report=BuildPipeline.BuildPlayer(new BuildPlayerOptions{scenes=scenes,locationPathName="Build/Windows/Clareza.exe",target=BuildTarget.StandaloneWindows64,options=BuildOptions.None});

@@ -59,7 +59,7 @@ namespace Clareza
 
             var visitor = new GameObject("Hall visitor").AddComponent<LobbyPreview>();
             // The visitor's own body, seen in third person. Named so the builder's other people are not mistaken for it.
-            try { var body = Person("Male_Adult_01", "m_idle_breathe_01", new Vector3(-4f, 0, -14f), 20, 1.78f); if (body != null) { body.name = "Visitor body"; visitor.body = body; } }
+            try { var body = Person("Male_Adult_01", "m_idle_breathe_01", new Vector3(-4f, 0, -14f), 20, 1.78f, "m_walk_neutral_01", "m_sit_chair_breathe_01"); if (body != null) { body.name = "Visitor body"; visitor.body = body; } }
             catch (System.Exception e) { Debug.LogWarning("HALL_VISITOR_BODY failed: " + e.Message); }
             UrpSetup.AddQuality();
             var probe = new GameObject("Hall reflection").AddComponent<ReflectionProbe>();
@@ -530,9 +530,21 @@ namespace Clareza
             try
             {
                 Person("Female_Adult_01", "f_gestic_talk_neutral_01", new Vector3(-.6f, 0, 5.7f), 180, 1.68f);   // the guide, behind the desk
-                Person("Male_Adult_06", "m_idle_breathe_01", new Vector3(1.5f, 0, 2.9f), 0, 1.80f);              // a visitor at the desk
-                Person("Female_Adult_05", "f_idle_breathe_01", new Vector3(-4.6f, 0, -6.0f), 115, 1.66f);         // two people talking by the lounge
-                Person("Male_Adult_01", "m_gestic_talk_neutral_01", new Vector3(-3.5f, 0, -6.6f), -65, 1.78f);
+                // Scripted visitors fill the hall offline; online, they step aside for real people.
+                foreach (var g in new[] {
+                    Person("Male_Adult_06", "m_idle_breathe_01", new Vector3(1.5f, 0, 2.9f), 0, 1.80f),              // a visitor at the desk
+                    Person("Female_Adult_05", "f_idle_breathe_01", new Vector3(-4.6f, 0, -6.0f), 115, 1.66f),         // two people talking by the lounge
+                    Person("Male_Adult_01", "m_gestic_talk_neutral_01", new Vector3(-3.5f, 0, -6.6f), -65, 1.78f) })
+                    if (g != null) g.name = "Scripted visitor " + g.name;
+                // The avatars that other people wear online: one of each, kept hidden, copied for each person who arrives.
+                var library = new GameObject("Avatar library"); library.transform.SetParent(root, false);
+                foreach (var (n, idle, walk, h) in new[] { ("Female_Adult_01", "f_idle_breathe_01", "f_walk_neutral_01", 1.68f), ("Male_Adult_06", "m_idle_breathe_01", "m_walk_neutral_01", 1.80f),
+                                                           ("Female_Adult_05", "f_idle_breathe_01", "f_walk_neutral_01", 1.66f), ("Male_Adult_01", "m_idle_breathe_01", "m_walk_neutral_01", 1.78f) })
+                {
+                    var g = Person(n, idle, Vector3.zero, 0, h, walk, idle.Replace("idle_breathe", "sit_chair_breathe")); if (g == null) continue;
+                    g.transform.SetParent(library.transform, true); g.name = "Avatar " + n;
+                }
+                library.SetActive(false);
             }
             catch (System.Exception e) { Debug.LogWarning("HALL_PEOPLE failed: " + e.Message); }
         }
@@ -544,7 +556,7 @@ namespace Clareza
             return true;
         }
 
-        static GameObject Person(string name, string motion, Vector3 pos, float yaw, float height)
+        static GameObject Person(string name, string motion, Vector3 pos, float yaw, float height, string walk = null, string sit = null)
         {
             string dir = "Assets/Rocketbox/Avatars/" + name, fbx = dir + "/" + name + ".fbx", move = "Assets/Rocketbox/Animations/" + motion + ".fbx";
             if (!Legacy(fbx)) { Debug.LogWarning("HALL_PERSON missing " + name); return null; }
@@ -584,6 +596,13 @@ namespace Clareza
             {
                 var a = inst.GetComponent<Animation>(); if (a == null) a = inst.AddComponent<Animation>();
                 a.AddClip(clip, clip.name); a.clip = clip; a.playAutomatically = true; a.wrapMode = WrapMode.Loop; a.cullingType = AnimationCullingType.AlwaysAnimate;
+                // A walk cycle (in place) beside the idle, named "walk" and "idle", for people who move around.
+                string walkPath = walk == null ? null : "Assets/Rocketbox/Animations/" + walk + ".fbx";
+                var walkClip = walkPath != null && File.Exists(walkPath) && Legacy(walkPath) ? AssetDatabase.LoadAllAssetsAtPath(walkPath).OfType<AnimationClip>().FirstOrDefault(c => !c.name.StartsWith("__preview")) : null;
+                if (walkClip != null) { a.AddClip(clip, "idle"); a.AddClip(walkClip, "walk"); a["walk"].wrapMode = WrapMode.Loop; a["idle"].wrapMode = WrapMode.Loop; }
+                string sitPath = sit == null ? null : "Assets/Rocketbox/Animations/" + sit + ".fbx";
+                var sitClip = sitPath != null && File.Exists(sitPath) && Legacy(sitPath) ? AssetDatabase.LoadAllAssetsAtPath(sitPath).OfType<AnimationClip>().FirstOrDefault(c => !c.name.StartsWith("__preview")) : null;
+                if (sitClip != null) { a.AddClip(sitClip, "sit"); a["sit"].wrapMode = WrapMode.Loop; }
             }
             Debug.Log("HALL_PERSON " + name + " original=" + original + " motion=" + (clip != null ? clip.name + ":" + clip.length.ToString("0.0") + "s" : "none") + " parts=" + string.Join(",", rs.Select(r => r.name + "[" + string.Join("|", r.sharedMaterials.Select(m => m != null ? m.name : "none")) + "]")));
             return holder;
