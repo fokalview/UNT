@@ -276,7 +276,7 @@ Not verified in that original API-only run (see the Stage 1 report for subsequen
 
 ## Not done
 
-- Voice in the Unity app and in classes. Voice works on the lobby web page in the hall only; the Unity hall is not connected to this service yet.
+- Voice in classes. Voice works in the hall, on the lobby web page and in the Unity app.
 - A TURN relay for voice on strict networks.
 - The automated monitor itself: the strike route for it exists, but no AI service listens or judges yet.
 - Moderation tools beyond block and report: no mute, no removal from the hall, no report review screen.
