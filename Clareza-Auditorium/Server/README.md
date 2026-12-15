@@ -5,8 +5,9 @@ draft / approve / version rules as the local pilot, shared class sessions, recor
 with access can replay at their own pace, shared questions, teacher insights, a build log per
 lesson, and a job queue for lesson generation.
 
-It sits beside the local Windows pilot. `Service/` (the local bridge on port 47831) is unchanged
-and the Unity app does not talk to this server yet. See "Not done" below.
+It sits beside the local Windows pilot. `Service/` (the local bridge on port 47831) is unchanged. The Unity app's hall
+talks to this server: sign-in, the hall, friends, parties, private meetings and voice (WebRTC, the same as the web
+lobby), so people in the app and in a browser meet in one hall. `Start-Clareza.ps1` starts it on this computer.
 
 ## Run
 

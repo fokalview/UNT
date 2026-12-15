@@ -386,7 +386,7 @@ namespace Clareza
                 var body = UnityEngine.Object.Instantiate(template, r.root.transform); body.transform.localPosition = template.transform.position; body.transform.localRotation = template.transform.rotation; body.transform.localScale = template.transform.lossyScale;
                 body.SetActive(true); r.anim = body.GetComponentInChildren<Animation>();
                 r.head = new GameObject("Head").transform; r.head.SetParent(r.root.transform, false); r.head.localPosition = Vector3.up * 1.6f;
-                var t = new GameObject("Name").AddComponent<TextMesh>(); t.transform.SetParent(r.root.transform, false); t.transform.localPosition = Vector3.up * 2.08f;
+                var t = new GameObject("Name").AddComponent<TextMesh>(); t.transform.SetParent(r.root.transform, false); t.transform.localPosition = Vector3.up * 1.97f;
                 t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); t.GetComponent<MeshRenderer>().sharedMaterial = t.font.material;
                 t.fontSize = 48; t.characterSize = .012f; t.anchor = TextAnchor.LowerCenter; t.alignment = TextAlignment.Center; t.color = new Color(1f, .96f, .88f);
                 r.tag = t; r.root.transform.position = new Vector3(p.x, 0, p.z); r.root.transform.rotation = Quaternion.Euler(0, p.yaw, 0);

@@ -58,7 +58,8 @@ namespace Clareza
             for (int i = 0; i < rings.Length && i < meetings.Length; i++)
             {
                 if (rings[i] == null) continue; var m = rings[i].material;
-                var c = meetings[i] ? new Color(1f, .78f, .38f) : Color.white; m.SetColor("_BaseColor", c); m.SetColor("_EmissionColor", c * (i == mine ? 2.6f : meetings[i] ? 1.8f : 1.2f));
+                // A deep gold with modest glow: a bright one blooms back to white.
+                var c = meetings[i] ? new Color(1f, .6f, .12f) : Color.white; m.SetColor("_BaseColor", c); m.SetColor("_EmissionColor", meetings[i] ? c * (i == mine ? 1.3f : 1f) : c * 1.2f);
             }
         }
 
@@ -72,7 +73,7 @@ namespace Clareza
             for (int i = 0; i < rings.Length; i++)
             {
                 if (rings[i] == null) continue; var m = rings[i].material; bool on = i == lounge;
-                var c = on ? new Color(1f, .78f, .38f) : Color.white; m.SetColor("_BaseColor", c); m.SetColor("_EmissionColor", c * (on ? 2.6f : 1.2f));
+                var c = on ? new Color(1f, .6f, .12f) : Color.white; m.SetColor("_BaseColor", c); m.SetColor("_EmissionColor", c * (on ? 1.3f : 1.2f));
             }
         }
         void EndMeetingIfOutside() { if (HallSound.Meeting >= 0 && HallSound.LoungeAt(feet + Vector3.up * EyeHeight) != HallSound.Meeting) SetMeeting(-1); }
