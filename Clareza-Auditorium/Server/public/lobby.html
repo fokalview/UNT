@@ -253,6 +253,18 @@ function room() {
   return actx;
 }
 const FADE = 4; // the last metres before earshot, over which a voice fades to nothing
+// Solid things on the hall floor that stand between people: the piers holding up the galleries (1.2 m square).
+// Each one in the way lets about a third of a voice through and takes off its brightness, as the Unity hall does.
+const PIERS = []; for (const x of [-10, 10]) for (let z = -16; z <= 16; z += 8) PIERS.push({ x, z, h: .6 });
+function crosses(ax, az, bx, bz, r) { // does the segment a-b pass through the square r? (clipping the segment against its sides)
+  let t0 = 0, t1 = 1; const dx = bx - ax, dz = bz - az;
+  for (const [p, q] of [[-dx, ax - (r.x - r.h)], [dx, (r.x + r.h) - ax], [-dz, az - (r.z - r.h)], [dz, (r.z + r.h) - az]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const t = q / p; if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+  }
+  return t0 <= t1;
+}
+function wallsBetween(a, b) { return Math.min(3, PIERS.filter(r => crosses(a.x, a.z, b.x, b.z, r)).length); }
 function edgeGain(d, earshot) { return d <= earshot - FADE ? 1 : d >= earshot ? 0 : (earshot - d) / FADE; }
 function setVec(param3, x, y, z) { const t = actx.currentTime; param3[0].setTargetAtTime(x, t, .12); param3[1].setTargetAtTime(y, t, .12); param3[2].setTargetAtTime(z, t, .12); }
 function placeListener() {
@@ -266,15 +278,18 @@ function hearFrom(v, p) {
   setVec([v.panner.positionX, v.panner.positionY, v.panner.positionZ], p.x, 1.6, -p.z);
   setVec([v.panner.orientationX, v.panner.orientationY, v.panner.orientationZ], Math.sin(a), 0, -Math.cos(a));
   v.panner.rolloffFactor = observer ? 0 : 1.3; // an observer listens in at a steady level wherever they stand
-  const g = p.hear !== 'clear' ? 0 : observer ? 1 : edgeGain(p.distance, voiceHall.earshot);
+  const walls = here ? wallsBetween(here, p) : 0; v.walls = walls;
+  const g = (p.hear !== 'clear' ? 0 : observer ? 1 : edgeGain(p.distance, voiceHall.earshot)) * Math.pow(.35, walls);
   v.level.gain.setTargetAtTime(g, actx.currentTime, .15);
+  v.dull.frequency.setTargetAtTime(walls ? 900 : 12000, actx.currentTime, .1);
 }
 function plug(v, stream) {
   v.audio.srcObject = stream; v.audio.muted = true; // Chrome only feeds a remote voice into the sound scene while an element is playing it
   const ctx = room(), src = ctx.createMediaStreamSource(stream);
   v.panner = new PannerNode(ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: 1.2, rolloffFactor: 1.3, maxDistance: 60, coneInnerAngle: 150, coneOuterAngle: 320, coneOuterGain: .45 });
   v.level = ctx.createGain(); v.level.gain.value = 0;
-  src.connect(v.panner).connect(v.level); v.level.connect(ctx.destination); v.level.connect(echo);
+  v.dull = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 12000, Q: .5 }); // muffling through a pier
+  src.connect(v.dull).connect(v.panner).connect(v.level); v.level.connect(ctx.destination); v.level.connect(echo);
   // Two meters, one per ear, so the page (and its tests) can tell where a voice is coming from.
   const split = ctx.createChannelSplitter(2); v.ears = [ctx.createAnalyser(), ctx.createAnalyser()]; v.level.connect(split); split.connect(v.ears[0], 0); split.connect(v.ears[1], 1);
   const p = voiceHall && voiceHall.people.find(q => q.id === v.id); if (p) hearFrom(v, p);
@@ -311,7 +326,7 @@ function drawMap() {
   const g = c.getContext('2d'), W = c.width, S = W / 34, X = x => (x + 17) * S, Y = z => (17 - z) * S;
   g.clearRect(0, 0, W, W); g.fillStyle = '#0f1f19'; g.fillRect(X(-16), Y(16), 32 * S, 32 * S);
   g.fillStyle = '#16302a'; g.fillRect(X(-16), Y(16), 6 * S, 32 * S); g.fillRect(X(10), Y(16), 6 * S, 32 * S); // the side aisles under the galleries
-  g.fillStyle = '#c9a25a'; for (const x of [-10, 10]) for (let z = -16; z <= 16; z += 8) g.fillRect(X(x) - S * .6, Y(z) - S * .6, S * 1.2, S * 1.2); // piers
+  g.fillStyle = '#c9a25a'; for (const r of PIERS) g.fillRect(X(r.x) - S * r.h, Y(r.z) - S * r.h, S * r.h * 2, S * r.h * 2); // piers
   g.fillStyle = '#26473b'; g.fillRect(X(-7.5), Y(16), 15 * S, 1.6 * S); // fountain wall
   g.strokeStyle = '#c9a25a'; g.lineWidth = S * .8; g.beginPath(); g.arc(X(0), Y(13.3), 9 * S, (236 - 360) * Math.PI / 180 * -1 + Math.PI, (304 - 360) * Math.PI / 180 * -1 + Math.PI, true); g.stroke(); // the guide's desk
   g.strokeStyle = '#ffffff'; g.lineWidth = 1.5; for (const k of voiceHall.circles) { g.beginPath(); g.arc(X(k.x), Y(k.z), voiceHall.ring * S, 0, Math.PI * 2); g.stroke(); }
@@ -327,9 +342,10 @@ function drawMap() {
 }
 // Where someone is from where you stand, in words: "6 m, ahead and to the left".
 function direction(p) {
-  if (!here) return ''; const ang = (Math.atan2(p.x - here.x, p.z - here.z) * 180 / Math.PI - here.yaw + 540) % 360 - 180, d = Math.round(Math.hypot(p.x - here.x, p.z - here.z));
+  if (!here) return '';
+  const behindPier = wallsBetween(here, p) ? ', behind a pier' : ''; const ang = (Math.atan2(p.x - here.x, p.z - here.z) * 180 / Math.PI - here.yaw + 540) % 360 - 180, d = Math.round(Math.hypot(p.x - here.x, p.z - here.z));
   const side = Math.abs(ang) < 25 ? 'ahead' : Math.abs(ang) > 155 ? 'behind you' : (Math.abs(ang) < 70 ? 'ahead and to the ' : Math.abs(ang) > 110 ? 'behind and to the ' : 'to the ') + (ang > 0 ? 'right' : 'left');
-  return d + ' m, ' + side;
+  return d + ' m, ' + side + behindPier;
 }
 function startHall() { if (hallTimer) return; let last = performance.now(); hallTimer = setInterval(() => { const t = performance.now(); step(Math.min(.2, (t - last) / 1000)); last = t; }, 50); pollHall(); }
 function stopHall() { clearInterval(hallTimer); hallTimer = 0; clearTimeout(pollTimer); here = null; target = null; }

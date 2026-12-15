@@ -103,7 +103,10 @@ namespace Clareza
         {
             var g = new GameObject(name); g.transform.SetParent(root, false); g.transform.position = center; if (turn.HasValue) g.transform.rotation = turn.Value;
             g.AddComponent<MeshFilter>().sharedMesh = BoxMesh(size, turn.HasValue ? new Vector3(center.z * 1.7f, center.x * 2.3f, center.y * 1.3f) : center);
-            var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = shadow ? ShadowCastingMode.On : ShadowCastingMode.Off; g.isStatic = true; return g;
+            var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = shadow ? ShadowCastingMode.On : ShadowCastingMode.Off; g.isStatic = true;
+            // Solid pieces stop sound (and later, people). Thin trim, bars, rails and glass do not.
+            if (Mathf.Min(size.x, Mathf.Min(size.y, size.z)) >= .15f && size.x * size.y * size.z >= .15f) g.AddComponent<BoxCollider>().size = size;
+            return g;
         }
         // A box whose picture coordinates are in metres and follow its place in the hall, so a material keeps one
         // scale on every piece and its pattern does not repeat from one pier to the next.
@@ -124,7 +127,9 @@ namespace Clareza
         {
             var g = new GameObject(name); g.transform.SetParent(root, false); mesh.name = name; mesh.RecalculateNormals(); if (mesh.uv.Length == mesh.vertexCount) mesh.RecalculateTangents(); mesh.RecalculateBounds();
             g.AddComponent<MeshFilter>().sharedMesh = mesh; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
-            r.shadowCastingMode = shadow ? ShadowCastingMode.TwoSided : ShadowCastingMode.Off; g.isStatic = true; return g;
+            r.shadowCastingMode = shadow ? ShadowCastingMode.TwoSided : ShadowCastingMode.Off; g.isStatic = true;
+            if (!name.StartsWith("Private circle")) g.AddComponent<MeshCollider>().sharedMesh = mesh; // walls and the vault stop sound
+            return g;
         }
         static void Text(string name, string text, Vector3 pos, float yaw, float size, Color color)
         {

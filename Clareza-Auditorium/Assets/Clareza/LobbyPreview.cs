@@ -16,6 +16,7 @@ namespace Clareza
         static void OpenHall() { if ((Shot || Array.IndexOf(Environment.GetCommandLineArgs(), "--hall") >= 0) && SceneManager.GetActiveScene().name != "Lobby") SceneManager.LoadScene("Lobby"); }
 
         public GameObject body;              // the visitor's own avatar, shown in third person
+        HallMurmur[] groups; HallMurmur guideVoice;
         public const string ViewKey = "Clareza.View";
         Camera eye; float yaw, pitch; Vector3 feet; bool third; Renderer[] bodyParts = new Renderer[0];
         const float EyeHeight = 1.62f, Behind = 3.0f, Above = 0.55f;
@@ -27,7 +28,8 @@ namespace Clareza
             eye.gameObject.AddComponent<HallAmbience>(); // the room tone, beside the listener, so it is heard everywhere in the hall
             // The chatter comes from places in the room instead: under each gallery and near the desk. The stone hall adds its echo.
             HallAmbience.Spread = 0f;
-            HallMurmur.At(new Vector3(-13f, 1.6f, 2f), 11, 1f); HallMurmur.At(new Vector3(13f, 1.6f, -4f), 23, 1f); HallMurmur.At(new Vector3(4f, 1.6f, 9f), 37, .8f);
+            groups = new[] { HallMurmur.At(new Vector3(-13f, 1.6f, 2f), 11, 1f), HallMurmur.At(new Vector3(13f, 1.6f, -4f), 23, 1f), HallMurmur.At(new Vector3(4f, 1.6f, 9f), 37, .8f) };
+            guideVoice = HallMurmur.At(new Vector3(-.6f, 1.55f, 5.7f), 5, 1.6f, true); // the guide behind the desk
             eye.nearClipPlane = 0.08f; eye.farClipPlane = 200; eye.fieldOfView = 62;
             VisualQuality.Target = eye; VisualQuality.Clean = true;
             if (body != null) bodyParts = body.GetComponentsInChildren<Renderer>();
@@ -111,6 +113,17 @@ namespace Clareza
             var ears = new float[2]; yield return StartCoroutine(Ears(ears)); float facingL = ears[0], facingR = ears[1];
             Look(new Vector3(-6f, EyeHeight, 2f), new Vector3(-6f, EyeHeight, -20f)); yield return new WaitForSeconds(.6f);
             yield return StartCoroutine(Ears(ears));
+            // Walls: the same distance from the chatter under the left gallery, once with a pier in between and once clear.
+            HallMurmur.Logging = true;
+            Look(new Vector3(-7f, EyeHeight, -2f), new Vector3(-13f, 1.6f, 2f)); yield return new WaitForSeconds(.3f); var blocked = groups[0].LastPath;
+            Look(new Vector3(-7f, EyeHeight, 6f), new Vector3(-13f, 1.6f, 2f)); yield return new WaitForSeconds(.3f); var clear = groups[0].LastPath;
+            Debug.Log("HALL_WALLS behind-pier walls=" + blocked.walls + " gain=" + (blocked.left + blocked.right).ToString("0.000") + " clear walls=" + clear.walls + " gain=" + (clear.left + clear.right).ToString("0.000") + " muffled-to=" + HallSound.Cutoff(blocked.open).ToString("0") + "Hz");
+            // From the gallery above, the floor of the gallery is between the visitor and the chatter below.
+            Look(new Vector3(-13f, 5f + EyeHeight, 2f), new Vector3(-13f, 1.6f, 6f)); yield return new WaitForSeconds(.3f);
+            Debug.Log("HALL_WALLS gallery-above walls=" + groups[0].LastPath.walls);
+            // The guide greets a visitor who walks up to the desk.
+            Look(new Vector3(-.5f, EyeHeight, 2.5f), new Vector3(-.6f, 1.55f, 5.7f)); yield return new WaitForSeconds(2.5f);
+            Debug.Log("HALL_GUIDE level=" + guideVoice.LastLevel.ToString("0.0000"));
             // Distance check: walk well away from the nearest group (to the far right side of the entrance end).
             Look(new Vector3(12f, EyeHeight, -14f), new Vector3(12f, EyeHeight, 20f)); yield return new WaitForSeconds(.6f);
             var far = new float[2]; yield return StartCoroutine(Ears(far));

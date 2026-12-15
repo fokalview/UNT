@@ -41,6 +41,16 @@ test('real browser: microphones connect people who may hear each other, and a pr
   await put(ben, 0, 12.5, 180); // 17.5 m: inside earshot but in the fade
   await settle(); const edge = Math.max(...await level(ap)); assert.ok(edge < far * .5, 'near the edge of earshot a voice fades out: ' + [far, edge]);
   t.diagnostic('levels: right ' + [l, r].map(x => x.toFixed(4)) + ' near ' + near.toFixed(4) + ' far ' + far.toFixed(4) + ' facing away ' + away.toFixed(4) + ' at 17.5 m ' + edge.toFixed(4));
+  // A pier between them: the same 5 m apart, once along a line through the pier at (-10, 0) and once clear of it.
+  await put(ana, -12.5, 4, 90); await put(ben, -7.5, 4, 270); await settle();
+  const open = Math.max(...await level(ap));
+  await put(ana, -12.5, 0, 90); await put(ben, -7.5, 0, 270); await settle();
+  const walled = Math.max(...await level(ap));
+  assert.equal(await ap.eval("[...peers.values()][0].walls"), 1);
+  assert.equal(await ap.eval("Math.round([...peers.values()][0].dull.frequency.value)"), 900);
+  assert.ok(open > walled * 1.6, 'a pier in between muffles the voice: ' + [open, walled]);
+  assert.match(await ap.eval("document.getElementById('hallPeople').innerText"), /5 m, ahead, behind a pier/);
+  t.diagnostic('pier: clear ' + open.toFixed(4) + ' behind ' + walled.toFixed(4));
   await put(ben, 3, 13); // past earshot: the line closes
   await until(ap, "peers.size === 0"); await until(bp, "peers.size === 0");
   await put(ben, 1, -4.5, 180); await until(ap, heard);
