@@ -20,6 +20,7 @@ namespace Clareza
         public static string Server = "", Token, MyId, MyName, OrgId, OrgName;
         public static HallNet Current;
         public static bool Typing { get { return Current != null && Current.panel; } }
+        public static bool Testing { get { return Current != null && Current.testing; } }
         public bool Online { get { return entered; } }
         public bool Seated { get { return state != null && !string.IsNullOrEmpty(state.circle); } }
         public HallState State { get { return state; } }
@@ -162,7 +163,7 @@ namespace Clareza
                     if (Seated && Regex.IsMatch(t, "\"circle\"\\s*:\\s*null")) { state.circle = null; visitor.SetSeated(false); }
                 }, (c, w) => { }));
             }
-            if (Typing) return;
+            if (Typing || testing) return;
             int here = HallSound.LoungeAt(visitor.Feet + Vector3.up);
             if (Input.GetKeyDown(KeyCode.E) && here >= 0 && !Seated) StartCoroutine(Sit(Lounge[here]));
             if (Input.GetKeyDown(KeyCode.P)) { if (Seated) StartCoroutine(Meeting(!InMeeting)); else Say(here >= 0 ? "Sit down first (E), then P starts a private meeting." : "Private meetings happen at the lounges: walk inside a white line and press E to sit."); }

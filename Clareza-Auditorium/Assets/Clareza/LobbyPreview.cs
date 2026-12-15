@@ -107,11 +107,14 @@ namespace Clareza
         void Update()
         {
             if (Shot) return;
-            if (HallNet.Typing) return;                                    // the people panel is open: keys type there
+            if (HallNet.Typing || HallNet.Testing) return;                 // the people panel is open (keys type there), or a self-test drives
             if (Input.GetKeyDown(KeyCode.C)) { if (net != null) net.BackToClasses(); else SceneManager.LoadScene("Auditorium"); return; }
             if (Input.GetKeyDown(KeyCode.V)) { third = !third; PlayerPrefs.SetInt(ViewKey, third ? 1 : 0); PlayerPrefs.Save(); Debug.Log("HALL_VIEW " + (third ? "third" : "first")); }
             if (Input.GetMouseButton(1)) { yaw += Input.GetAxis("Mouse X") * 2; pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 2, -60, 70); }
-            var move = Quaternion.Euler(0, yaw, 0) * new Vector3(Input.GetAxis("Horizontal"), 0, Input.GetAxis("Vertical"));
+            // Keys only: the generic axes also read game controllers, and a drifting stick would walk you (and stand you up).
+            float ax = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
+            float az = (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
+            var move = Quaternion.Euler(0, yaw, 0) * Vector3.ClampMagnitude(new Vector3(ax, 0, az), 1f);
             if (Seated && move.sqrMagnitude > .01f) { if (net != null && net.Online) StartCoroutine(net.StandUp()); else SetSeated(false); } // walking stands you up
             if (!Seated) Pose(move.sqrMagnitude > .01f ? "walk" : "idle");
             var p = Seated ? feet : feet + move * Time.deltaTime * (Input.GetKey(KeyCode.LeftShift) ? 6f : 2.5f);
